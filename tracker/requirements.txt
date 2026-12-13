@@ -1,0 +1,10 @@
+opencv-python>=4.9.0
+numpy>=1.26.0
+mss>=9.0.1
+websockets>=12.0
+Pillow>=10.2.0
+pytest>=8.0.0
+
+# Optional platform-specific capture backends:
+# Linux (X11/Wayland): pip install fastgrab
+# Windows (DXGI):      pip install bettercam
