@@ -216,9 +216,74 @@ class ServerConfig:
 
 
 @dataclass
+class TrackingConfig:
+    """CV + stability parameters (Phase 0 evidence: valid scores hover ~0.60+)."""
+
+    confidence_threshold: float = 0.48
+    lost_lock_after: int = 3
+    max_jump_px: float = 400.0
+    ema_alpha: float = 0.35
+    local_search_radius: int = 180
+    mask_inner_radius: int = 26
+    mask_outer_radius: int = 86
+
+    def __post_init__(self) -> None:
+        if not 0 < self.confidence_threshold <= 1:
+            raise ConfigError("tracking.confidence_threshold must be in (0, 1]")
+        if not isinstance(self.lost_lock_after, int) or self.lost_lock_after < 1:
+            raise ConfigError("tracking.lost_lock_after must be a positive integer")
+        if not (self.max_jump_px > 0):
+            raise ConfigError("tracking.max_jump_px must be positive")
+        if not 0 <= self.ema_alpha <= 1:
+            raise ConfigError("tracking.ema_alpha must be in [0, 1]")
+        if not isinstance(self.local_search_radius, int) or self.local_search_radius < 1:
+            raise ConfigError("tracking.local_search_radius must be a positive integer")
+        if not 0 <= self.mask_inner_radius < self.mask_outer_radius:
+            raise ConfigError(
+                "tracking mask radii must satisfy 0 <= inner_radius < outer_radius"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "confidence_threshold": self.confidence_threshold,
+            "lost_lock_after": self.lost_lock_after,
+            "max_jump_px": self.max_jump_px,
+            "ema_alpha": self.ema_alpha,
+            "local_search_radius": self.local_search_radius,
+            "mask_inner_radius": self.mask_inner_radius,
+            "mask_outer_radius": self.mask_outer_radius,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TrackingConfig:
+        defaults = cls()
+        try:
+            return cls(
+                confidence_threshold=float(
+                    data.get("confidence_threshold", defaults.confidence_threshold)
+                ),
+                lost_lock_after=int(data.get("lost_lock_after", defaults.lost_lock_after)),
+                max_jump_px=float(data.get("max_jump_px", defaults.max_jump_px)),
+                ema_alpha=float(data.get("ema_alpha", defaults.ema_alpha)),
+                local_search_radius=int(
+                    data.get("local_search_radius", defaults.local_search_radius)
+                ),
+                mask_inner_radius=int(
+                    data.get("mask_inner_radius", defaults.mask_inner_radius)
+                ),
+                mask_outer_radius=int(
+                    data.get("mask_outer_radius", defaults.mask_outer_radius)
+                ),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"invalid tracking config: {data!r}") from exc
+
+
+@dataclass
 class AppConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    tracking: TrackingConfig = field(default_factory=TrackingConfig)
     calibration: Calibration | None = None
     log_level: str = "INFO"
     version: int = CONFIG_VERSION
@@ -248,6 +313,7 @@ class AppConfig:
             "log_level": self.log_level,
             "capture": self.capture.to_dict(),
             "server": self.server.to_dict(),
+            "tracking": self.tracking.to_dict(),
         }
         data["calibration"] = (
             self.calibration.to_dict() if self.calibration is not None else None
@@ -270,6 +336,7 @@ class AppConfig:
                 log_level=data.get("log_level", "INFO"),
                 capture=CaptureConfig.from_dict(data.get("capture", {})),
                 server=ServerConfig.from_dict(data.get("server", {})),
+                tracking=TrackingConfig.from_dict(data.get("tracking", {})),
                 calibration=calibration,
             )
         except (TypeError, KeyError, GeometryError) as exc:

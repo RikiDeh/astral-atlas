@@ -1,8 +1,10 @@
 # Product Requirements Document (PRD): WuWa Live Interactive Map
 
-> **Versi:** 0.2 (revisi setelah sesi discovery)
-> **Status:** Draft, menunggu validasi data nyata di Phase 0
-> Poin bertanda **[ASUMSI]** adalah usulan yang belum divalidasi dan harus dikonfirmasi atau direvisi setelah Phase 0.
+> **Versi:** 0.3 (Phase 0–4 terimplementasi)
+> **Status:** Phase 0–4 selesai pada mesin dev (Hyprland, `grim`, 1920×1080). Berikutnya Phase 5: uji live di game dan tuning.
+> Poin bertanda **[ASUMSI]** masih perlu divalidasi pada dataset, resolusi, dan platform lain.
+>
+> **Hasil Phase 0 (aset nyata 1920×1080, skala 1.640):** masked `TM_CCOEFF_NORMED` menemukan karakter di `(1024, 750)` dengan skor `0.640` (global 32 ms, lokal 26 ms). ORB global search **ditolak**: estimasi center meleset ke `(~462, 1084)` / `(~292, 954)`. Keputusan ini menjadi dasar FR-5.
 
 ---
 
@@ -84,14 +86,15 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 ### 5.2. Computer Vision Position Engine (`tracker/cv/`)
 - **FR-3 (UI Masking):** Mengabaikan bagian tengah minimap (ikon panah karakter) dan bingkai luar kompas agar pencocokan fokus pada kontur terrain/jalan.
 - **FR-3a (Preprocessing Seragam):** Minimap dan peta dunia melewati pipeline preprocessing yang **identik** (grayscale, CLAHE, dan/atau edge/gradient). Kombinasi final dipilih berdasarkan hasil eksperimen Phase 0. Alasan: gaya visual minimap game berbeda dari artwork peta dunia, dan ini risiko utama akurasi.
-- **FR-4 (Frame-Diff Skip):** Melewati pemrosesan CV jika piksel minimap tidak berubah signifikan (karakter diam atau di menu).
+- **FR-4 (Frame-Diff Skip):** Melewati pemrosesan CV jika piksel minimap tidak berubah signifikan (karakter diam atau di menu). **Status:** belum diimplementasikan; kandidat optimasi Phase 5.
 - **FR-5 (Two-Stage Matching):**
-  - *Global Search* (ORB Feature Matching pada peta *downscaled*) saat awal, atau setelah *lost lock* / *teleport*.
+  - *Global Search* saat awal / setelah *lost lock* / *teleport*: **coarse-to-fine masked template matching** (peta downscale 0.5× lalu refine full-resolution di jendela kecil). ORB sudah diuji pada aset nyata dan menghasilkan estimasi yang salah, sehingga tidak dipakai.
   - *Local Tracking* (`cv2.matchTemplate` pada radius terbatas di sekitar posisi terakhir) saat berjalan normal.
+  - Mask donut `26..86` px mengecualikan panah karakter dan bingkai kompas; mask di-resize bersama template memakai `INTER_NEAREST`.
 - **FR-5a (Hybrid Scale Calibration):**
-  - `scale_ratio` (1 px minimap = X px peta dunia) ditentukan **sekali** saat kalibrasi/Global Search, memakai ORB (scale-invariant) atau multi-scale sweep satu kali.
+  - `scale_ratio` (1 px minimap = X px peta dunia) ditentukan **sekali**: manual, fallback dua titik, atau sweep offline terhadap data nyata. Nilai baseline tervalidasi: `1.640`.
   - Disimpan di `config.json` dengan opsi **override manual**.
-  - Saat runtime, minimap di-resize dengan `scale_ratio` tetap sebelum `matchTemplate` (tanpa multi-scale per frame).
+  - Saat runtime, minimap di-resize dengan `scale_ratio` tetap sebelum `matchTemplate` (tanpa multi-scale per frame). ORB tidak dipakai untuk estimasi skala.
 - **FR-5b (Fallback Kalibrasi 2 Titik):** Jika deteksi skala otomatis gagal, tool kalibrasi menyediakan mode manual: pengguna menandai dua landmark yang sama di minimap dan di peta, lalu tool menghitung `scale_ratio` dan offset.
 - **FR-6 (Stability Filters):**
   - Menahan posisi terakhir dengan status `PAUSED` / `LOST_LOCK` jika *confidence* di bawah ambang batas (menu, domain, cutscene).
@@ -105,7 +108,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 ### 5.4. Interactive Map Web UI (`web/`)
 - **FR-9:** Merender *custom map tiles* menggunakan **Leaflet (`L.CRS.Simple`)**.
-- **FR-10:** Menampilkan pin posisi karakter live dengan interpolasi halus dan indikator status (`LOCKED`, `SEARCHING`, `PAUSED`, `DISCONNECTED`).
+- **FR-10:** Menampilkan pin posisi karakter live dengan interpolasi halus dan indikator status (`LOCKED`, `SEARCHING`, `PAUSED`, `LOST_LOCK`, `DISCONNECTED`).
 - **FR-11:** Toggle **Auto-Follow** agar kamera peta mengikuti karakter.
 - **FR-12:** Layer marker dasar (Teleport/Beacon, Chest, Casket, dll.) dengan filter kategori dan status "Collected" tersimpan di `localStorage`.
 
@@ -128,6 +131,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | **Kestabilan** | Tidak ada lonjakan pin acak saat menu `Esc`, loading, atau cutscene |
 | **Memori peta uji** | 4096×4096 grayscale ≈ 16 MB (berwarna 3 channel ≈ 50 MB); runtime CV memakai grayscale |
 | **Akurasi posisi** **[ASUMSI]** | Median error `< 10` px peta, p95 `< 30` px pada dataset Phase 0 |
+| **Baseline terukur (1 frame)** | Error `0 px` pada `(1024,750)`, skor `0.640`, global `31.8 ms`, lokal `25.5 ms` (aset Phase 0) |
 | **Lock rate** **[ASUMSI]** | `> 95%` frame berjalan normal berstatus `LOCKED` dengan posisi benar |
 | **False-lock rate** **[ASUMSI]** | `< 1%` frame menampilkan posisi salah dengan status `LOCKED` |
 
@@ -137,18 +141,12 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 ## 7. Roadmap Bertahap
 
-- **Phase 0 (Data Collection & Feasibility):**
-  - Siapkan peta referensi 1 region (lokal, tidak di-commit) dan ambil data marker.
-  - Rekam gameplay 5–10 menit di 1 region pada 1920×1080; ekstrak frame minimap.
-  - Tandai manual beberapa posisi *ground truth* (minimap ↔ koordinat peta).
-  - Eksperimen preprocessing (grayscale, CLAHE, edge) dan ukur seberapa mirip minimap vs peta.
-  - **Gate:** jika pencocokan tidak layak sama sekali, tinjau ulang pendekatan sebelum lanjut ke Phase 3.
-  - Output: dataset regression, nilai `scale_ratio` awal, keputusan preprocessing, angka target akurasi final.
-- **Phase 1 (Foundation):** Struktur repo, asset pipeline lokal, `generate_tiles.py`, test peta referensi.
-- **Phase 2 (Capture & Calibration):** Backend capture (prioritas **wlroots/`grim`**, lalu X11, Windows, GNOME/KDE) + tool kalibrasi ROI dan skala (termasuk fallback 2 titik).
-- **Phase 3 (CV Engine & Offline Tests):** Matcher dua tahap + unit test sintetis + regression test memakai dataset Phase 0, dengan laporan akurasi otomatis.
-- **Phase 4 (WebSocket + Web Map MVP):** Server WebSocket + UI Leaflet `CRS.Simple` dengan live pin dan marker dasar.
-- **Phase 5 (Live Tuning & Polish):** Uji langsung di game, tuning threshold, optimasi performa.
+- **Phase 0 (Data Collection & Feasibility):** ✅ selesai. Aset nyata 1920×1080, ROI `(32,23,200,200)`, skala `1.640`; masked template matching lolos gate (skor `0.640`), ORB ditolak.
+- **Phase 1 (Foundation):** ✅ selesai. Struktur repo, asset pipeline lokal, `generate_tiles.py`, test peta referensi.
+- **Phase 2 (Capture & Calibration):** ✅ selesai untuk `grim` + `mss`; `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
+- **Phase 3 (CV Engine & Offline Tests):** ✅ selesai. Matcher dua tahap, donut mask, state machine, 66 test, regression aset nyata.
+- **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge `~5 Hz`, runner capture→CV→WS, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
+- **Phase 5 (Live Tuning & Polish):** berikutnya. Uji langsung di game, validasi multi-frame/teleport, frame-diff skip, tuning threshold, profil CPU, uji Windows/X11.
 - **Post-MVP:** *Always-on-Top* overlay (Tauri/Electron), deteksi layer gua/underground, quick-mark hotkey, auto-update aset tiap patch, dukungan multi-resolusi/ultrawide, minimap rotasi.
 
 ---
@@ -169,7 +167,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | **Backend** | Python 3.11+ **[ASUMSI]**, dependensi dikelola lewat `pyproject.toml` (mis. `uv` atau `venv`) |
 | **Config** | `config.json` (ROI, resolusi kalibrasi, `scale_ratio`, threshold, port, bind address) dengan skema tervalidasi |
 | **Logging** | Logging terstruktur ke stdout/file; mode debug opsional menyimpan frame minimap dan hasil match untuk analisis (**default mati**, karena memakan disk) |
-| **Frontend** | React + Leaflet `CRS.Simple`, tile dari `assets/` lokal |
+| **Frontend** | React + Leaflet `CRS.Simple`, tile lokal di `web/public/tiles` (git-ignored) |
 | **Struktur** | `tracker/capture`, `tracker/cv`, `tracker/server.py`, `web/`, `tools/`, `tests/`, `assets/` (git-ignored), `docs/` |
 
 ---
@@ -178,7 +176,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 | Risiko | Dampak | Mitigasi |
 | :--- | :--- | :--- |
-| Gaya visual minimap berbeda dari peta dunia sehingga matching gagal | Tinggi | Phase 0 sebagai gate; preprocessing seragam; edge/gradient; eksperimen sebelum coding penuh |
+| Gaya visual minimap berbeda dari peta dunia sehingga matching gagal | Tinggi | Phase 0 gate: masked template matching lolos (skor 0.640); ORB ditolak berbasis bukti |
 | Skala salah atau berubah (resolusi/HUD scale) | Tinggi | Binding kalibrasi ke resolusi; wajib kalibrasi ulang; fallback 2 titik |
 | Update game mengubah tampilan minimap atau peta | Sedang | Dataset regression; script regenerasi aset; kalibrasi ulang |
 | Capture Wayland butuh izin portal atau berbeda per compositor | Sedang | Mulai dari wlroots (`grim`); abstraksi backend; dokumentasi per compositor |
@@ -187,6 +185,8 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | Aset peta tidak tersedia/berkualitas rendah | Sedang | Phase 0 memverifikasi sumber peta sebelum investasi lanjut |
 | CPU melebihi target | Rendah | Frame-diff skip; matching lokal terbatas; peta downscaled untuk global search |
 | Pin melompat saat transisi (menu/loading) | Sedang | State `PAUSED`/`LOST_LOCK`; gating; test dengan rekaman transisi |
+| Gambar peta pengguna mengandung HUD game / label besar | Sedang | Dokumentasikan pemilihan gambar peta yang bersih; UI tidak menimpa data marker |
+| Panel HUD menutupi sebagian peta di layar kecil | Rendah | Auto-follow memusatkan pin; drawer mobile dengan scrim dan tab |
 
 ---
 
@@ -201,7 +201,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 ## 12. Pertanyaan Terbuka
 1. Sumber spesifik gambar peta 1 region (stitching sendiri atau asset pack mana) dan lisensinya.
 2. Apakah game dijalankan lewat Proton/Wine di Hyprland? Ini mempengaruhi perilaku window dan capture. Perlu dikonfirmasi saat Phase 2.
-3. Angka target akurasi final (menunggu hasil Phase 0).
-4. Resolusi apa saja yang wajib divalidasi sebelum rilis publik (mis. 1080p, 1440p, 4K, ultrawide)?
+3. Angka target akurasi final untuk multi-frame, teleport, dan area gua (Phase 5).
+4. Resolusi apa saja yang wajib divalidasi sebelum rilis publik (mis. 1080p, 1440p, 4K, ultrawide)? Baseline baru divalidasi di 1080p.
 5. Siapa yang menguji di Windows dan X11/GNOME/KDE? Tanpa mesin atau penguji, backend tersebut statusnya hanya best-effort.
 6. Apakah repo perlu CI (mis. GitHub Actions) yang menjalankan test CV offline di Linux dan Windows untuk menjaga kompatibilitas lintas platform?

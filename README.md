@@ -5,23 +5,55 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 
 ## Dokumentasi
 - [Product Requirements Document (PRD)](docs/PRD.md)
-- [Setup & Kalibrasi](docs/SETUP.md)
+- [Setup, Kalibrasi & Troubleshooting](docs/SETUP.md)
 
 ## Status
+- **Phase 0 (Data & Feasibility):** selesai pada aset nyata 1920×1080. Masked `TM_CCOEFF_NORMED` (skala `1.640`) menemukan karakter di `(1024, 750)`, skor `0.640`; ORB global search diuji dan ditolak karena estimasi center meleset.
 - **Phase 1 (Foundation):** selesai — config tervalidasi, pipeline tile Leaflet, preprocessing peta untuk CV, test offline.
-- **Phase 2 (Capture & Calibration):** selesai untuk backend `grim` (Hyprland/wlroots) + `mss` (X11/Windows) + `bettercam` (Windows, best-effort); tool kalibrasi ROI, scale manual, dan fallback 2 titik.
-- **Berikutnya:** Phase 0 (dataset nyata) dan Phase 3 (CV matcher).
+- **Phase 2 (Capture & Calibration):** selesai untuk `grim` (Hyprland/wlroots) dan `mss` (X11/Windows); `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
+- **Phase 3 (CV Engine):** selesai — coarse-to-fine masked template matching, donut mask, bounded local tracking, state machine (`LOCKED`, `SEARCHING`, `PAUSED`, `LOST_LOCK`), jump gate + EMA.
+- **Phase 4 (WebSocket + Web UI):** selesai — bridge `~5 Hz`, runner capture→CV→WS, UI React + Leaflet `CRS.Simple` dengan live pin, status, auto-follow, layer marker, filter kategori, dan log collected di `localStorage`.
+- **Phase 5 (Live Tuning):** berikutnya — uji langsung di game, validasi teleport/area gua, frame-diff skip, profiling CPU, serta pengujian Windows/X11.
+
+**Baseline terukur (1 frame):** global `31.8 ms`, lokal `25.5 ms`, confidence `0.640`, threshold lock `0.480`.
 
 ## Quick Start
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+source .venv/bin/activate
+pip install -e ".[dev]"
 
-.venv/bin/python scripts/capture_test.py --list
-.venv/bin/python scripts/calibrate_roi.py
-.venv/bin/python scripts/capture_test.py
+# 1. Kalibrasi ROI minimap (sekali per resolusi)
+python scripts/calibrate_roi.py --scale-ratio 1.640
+
+# 2. Siapkan peta lokal + tile UI (aset tidak di-commit)
+python scripts/generate_tiles.py ~/maps/jinzhou.png -o web/public/tiles --clean
+
+# 3. Jalankan tracker (capture pasif -> CV -> WebSocket)
+python scripts/run_tracker.py --map ~/maps/jinzhou.png
+
+# 4. Buka UI di terminal lain
+cd web
+npm install
+npm run dev
 ```
-Detail lengkap (termasuk Windows/X11, tile map, dan kalibrasi skala) ada di [docs/SETUP.md](docs/SETUP.md).
+
+Buka `http://localhost:5173`. WebSocket default `ws://127.0.0.1:8765`; UI bisa diarahkan ke endpoint lain lewat query string, mis. `http://localhost:5173/?ws=ws://192.168.1.20:8765`.
+
+### Mode replay / probe (tanpa game)
+```bash
+# Replay satu screenshot lewat pipeline lengkap
+python scripts/run_tracker.py --source image --image assets/sample_screen.png \
+  --map assets/sample_map_zoom_in.png
+
+# Probe matcher + debug overlay
+python scripts/match_probe.py --scale 1.64 --debug-out /tmp/match.png
+```
+
+### Opsi server
+- `--host 0.0.0.0` membuka WebSocket ke LAN; lakukan hanya di jaringan tepercaya (bridge tidak punya autentikasi).
+- `--fps 5`, `--port 8765`, `--no-server`, `--loops N`, dan `--duration S` tersedia untuk pengujian.
+- `capture.backend`, `server.host`, dan parameter `tracking` dapat diatur di `config.json`.
 
 ## Struktur Project
 ```text
@@ -29,18 +61,40 @@ wuwa-live-map/
 ├── docs/
 │   ├── PRD.md              # Product Requirements Document
 │   └── SETUP.md            # Setup, kalibrasi, dan troubleshooting
-├── scripts/                # CLI: capture test, kalibrasi, tile, preprocessing
+├── scripts/                # CLI: capture, kalibrasi, tile, probe, runner
 ├── tracker/                # Python tracker agent
 │   ├── capture/            # Passive capture backends (grim/mss/bettercam/portal)
-│   ├── cv/                 # (Phase 3) matching engine & stability filters
+│   ├── cv/                 # Matcher, donut mask, stability/state machine
 │   ├── calibration.py      # ROI picker & two-point scale math
 │   ├── config.py           # Config schema + calibration binding
 │   ├── geometry.py         # Region/Size value objects
 │   ├── preprocess.py       # Shared grayscale/CLAHE/edge pipeline
+│   ├── server.py           # Local WebSocket bridge
 │   └── tiles.py            # Leaflet tile pyramid generator
-├── tests/                  # Offline unit & synthetic pipeline tests
-└── web/                    # (Phase 4) React + TypeScript + Leaflet map UI
+├── tests/                  # Offline unit, synthetic CV, real-data regression
+└── web/                    # React + TypeScript + Leaflet map UI
+    ├── public/tiles/       # Generated map tiles (git-ignored)
+    ├── public/markers.example.json
+    └── src/                # App, map canvas, marker index, telemetry
 ```
 
-## Catatan Aset
-Gambar peta, tile hasil generate, screenshot, dan `config.json` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan gambar peta secara lokal; repo hanya berisi pipeline untuk mengolahnya.
+## Marker Data
+UI membaca `web/public/markers.json` (git-ignored). Jika belum ada, UI memakai `web/public/markers.example.json` sebagai demo.
+
+```bash
+cp web/public/markers.example.json web/public/markers.json
+```
+
+Format: array of `{ "id", "name", "category", "x", "y", "description"? }` dengan `x`/`y` dalam piksel peta asli (origin kiri-atas). Marker juga boleh dibungkus `{ "markers": [...] }`. Status collected disimpan di browser (`localStorage`), tidak dikirim ke tracker.
+
+## Quality
+```bash
+.venv/bin/python -m pytest       # unit + synthetic + real-data regression (skip jika aset absen)
+.venv/bin/ruff check .
+cd web && npm run build          # TypeScript + Vite production build
+```
+
+## Catatan Aset & Keamanan
+- Gambar peta, tile hasil generate, screenshot, `markers.json`, dan `config.json` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan gambar peta secara lokal.
+- Tracker hanya membaca piksel layar lewat API OS; tidak membuka proses game, tidak membaca memori, dan tidak mengirim input.
+- Proyek ini tidak berafiliasi dengan Kuro Games. Semua aset game adalah hak cipta pemiliknya.

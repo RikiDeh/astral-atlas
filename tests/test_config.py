@@ -10,6 +10,7 @@ from tracker.config import (
     CalibrationError,
     ConfigError,
     ServerConfig,
+    TrackingConfig,
 )
 from tracker.geometry import Region, RegionRatio, Size
 
@@ -140,3 +141,42 @@ def test_unknown_keys_are_ignored_for_forward_compatibility(tmp_path) -> None:
         encoding="utf-8",
     )
     assert AppConfig.load(path).log_level == "DEBUG"
+
+
+def test_tracking_defaults_serialize_and_load() -> None:
+    config = AppConfig()
+    assert config.tracking.confidence_threshold == 0.48
+    assert config.tracking.mask_inner_radius == 26
+    assert config.tracking.mask_outer_radius == 86
+    payload = config.to_dict()
+    assert payload["tracking"]["local_search_radius"] == 180
+    assert AppConfig.from_dict(payload).tracking == config.tracking
+
+    custom = TrackingConfig(
+        confidence_threshold=0.55,
+        lost_lock_after=5,
+        max_jump_px=250,
+        ema_alpha=0.2,
+        local_search_radius=120,
+        mask_inner_radius=30,
+        mask_outer_radius=90,
+    )
+    config.tracking = custom
+    assert AppConfig.from_dict(config.to_dict()).tracking == custom
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"confidence_threshold": 0}, "confidence_threshold"),
+        ({"confidence_threshold": 1.2}, "confidence_threshold"),
+        ({"lost_lock_after": 0}, "lost_lock_after"),
+        ({"max_jump_px": -1}, "max_jump_px"),
+        ({"ema_alpha": 1.5}, "ema_alpha"),
+        ({"local_search_radius": 0}, "local_search_radius"),
+        ({"mask_inner_radius": 90, "mask_outer_radius": 80}, "mask radii"),
+    ],
+)
+def test_tracking_validation(kwargs, message) -> None:
+    with pytest.raises(ConfigError, match=message):
+        TrackingConfig(**kwargs)

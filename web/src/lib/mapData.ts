@@ -1,0 +1,134 @@
+import type { MapManifest, MapMarker } from "./types";
+
+export const FALLBACK_MANIFEST: MapManifest = {
+  width: 1920,
+  height: 1080,
+  tileSize: 256,
+  minZoom: 0,
+  maxZoom: 3,
+  tileCount: 0,
+};
+
+export interface ManifestLoad {
+  manifest: MapManifest;
+  available: boolean;
+}
+
+export type MarkerSource = "markers.json" | "markers.example.json" | "none";
+
+export interface MarkersLoad {
+  markers: MapMarker[];
+  available: boolean;
+  source: MarkerSource;
+}
+
+function positiveNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
+
+export async function loadManifest(): Promise<ManifestLoad> {
+  try {
+    const response = await fetch("/tiles/tiles.json", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = (await response.json()) as Record<string, unknown>;
+    const width = positiveNumber(data.width);
+    const height = positiveNumber(data.height);
+    const maxZoom =
+      typeof data.max_zoom === "number" && Number.isInteger(data.max_zoom)
+        ? data.max_zoom
+        : null;
+    if (width === null || height === null || maxZoom === null) {
+      throw new Error("invalid tiles.json");
+    }
+    return {
+      available: true,
+      manifest: {
+        width,
+        height,
+        tileSize:
+          typeof data.tile_size === "number" && data.tile_size > 0
+            ? data.tile_size
+            : 256,
+        minZoom: 0,
+        maxZoom,
+        tileCount:
+          typeof data.tile_count === "number" ? data.tile_count : 0,
+      },
+    };
+  } catch {
+    return { manifest: FALLBACK_MANIFEST, available: false };
+  }
+}
+
+function sanitizeMarker(
+  value: unknown,
+  index: number,
+): MapMarker | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const x = typeof record.x === "number" ? record.x : Number.NaN;
+  const y = typeof record.y === "number" ? record.y : Number.NaN;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const name =
+    typeof record.name === "string" && record.name.trim()
+      ? record.name.trim()
+      : `Marker ${index + 1}`;
+  const category =
+    typeof record.category === "string" && record.category.trim()
+      ? record.category.trim()
+      : "Uncategorised";
+  const rawId = typeof record.id === "string" && record.id.trim()
+    ? record.id.trim()
+    : `${category}-${x}-${y}-${index}`;
+  return {
+    id: rawId,
+    name,
+    category,
+    x,
+    y,
+    description:
+      typeof record.description === "string" ? record.description : undefined,
+  };
+}
+
+async function fetchMarkers(path: string): Promise<MapMarker[] | null> {
+  try {
+    const response = await fetch(path, { cache: "no-store" });
+    if (!response.ok) return null;
+    const data = (await response.json()) as unknown;
+    const list = Array.isArray(data)
+      ? data
+      : typeof data === "object" &&
+          data !== null &&
+          Array.isArray((data as Record<string, unknown>).markers)
+        ? ((data as Record<string, unknown>).markers as unknown[])
+        : [];
+    return list
+      .map((item, index) => sanitizeMarker(item, index))
+      .filter((item): item is MapMarker => item !== null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * User-provided markers win; the bundled example keeps the UI populated on a
+ * fresh checkout. Copy ``markers.example.json`` to ``markers.json`` to edit.
+ */
+export async function loadMarkers(): Promise<MarkersLoad> {
+  const primary = await fetchMarkers("/markers.json");
+  if (primary !== null) {
+    return { markers: primary, available: true, source: "markers.json" };
+  }
+  const example = await fetchMarkers("/markers.example.json");
+  if (example !== null) {
+    return {
+      markers: example,
+      available: true,
+      source: "markers.example.json",
+    };
+  }
+  return { markers: [], available: false, source: "none" };
+}

@@ -1,0 +1,114 @@
+[
+  {
+    "id": "wp-01",
+    "name": "Astral Spire",
+    "category": "Waypoint",
+    "x": 512,
+    "y": 318,
+    "description": "Resonance beacon overlooking the northern reach."
+  },
+  {
+    "id": "wp-02",
+    "name": "Tideworn Gate",
+    "category": "Waypoint",
+    "x": 1488,
+    "y": 806,
+    "description": "Southern crossing, useful for coastal routes."
+  },
+  {
+    "id": "echo-01",
+    "name": "Havoc Prism",
+    "category": "Echo",
+    "x": 822,
+    "y": 402,
+    "description": "Elite echo cluster. Respawns on the daily cycle."
+  },
+  {
+    "id": "echo-02",
+    "name": "Glacio Knot",
+    "category": "Echo",
+    "x": 1264,
+    "y": 592,
+    "description": "Frozen hollow with two patrolling guardians."
+  },
+  {
+    "id": "chest-01",
+    "name": "Fallen Caravan",
+    "category": "Chest",
+    "x": 386,
+    "y": 702,
+    "description": "Buried supply chest beside the broken axle."
+  },
+  {
+    "id": "chest-02",
+    "name": "Lantern Vault",
+    "category": "Chest",
+    "x": 1032,
+    "y": 246,
+    "description": "Requires the nearby firefly puzzle."
+  },
+  {
+    "id": "chest-03",
+    "name": "Sunken Reliquary",
+    "category": "Chest",
+    "x": 1612,
+    "y": 412,
+    "description": "Tidal cave; only exposed at low water."
+  },
+  {
+    "id": "res-01",
+    "name": "Iris Bloom Patch",
+    "category": "Resource",
+    "x": 690,
+    "y": 862,
+    "description": "Alchemy material, three nodes along the ridge."
+  },
+  {
+    "id": "res-02",
+    "name": "Amber Quarry",
+    "category": "Resource",
+    "x": 1372,
+    "y": 262,
+    "description": "Mining outcrop on the eastern slope."
+  },
+  {
+    "id": "quest-01",
+    "name": "The Cartographer's Debt",
+    "category": "Quest",
+    "x": 246,
+    "y": 486,
+    "description": "Side quest start point; speak with the surveyor."
+  },
+  {
+    "id": "quest-02",
+    "name": "Echoes at Low Tide",
+    "category": "Quest",
+    "x": 1176,
+    "y": 918,
+    "description": "Investigation chain, five clues in total."
+  },
+  {
+    "id": "puzzle-01",
+    "name": "Three Moons Mechanism",
+    "category": "Puzzle",
+    "x": 930,
+    "y": 654,
+    "description": "Rotate the lunar dials to match the mural."
+  },
+  {
+    "id": "puzzle-02",
+    "name": "Windward Lattice",
+    "category": "Puzzle",
+    "x": 1742,
+    "y": 646,
+    "description": "Glide chain; three targets in sequence."
+  },
+  {
+    "id": "echo-03",
+    "name": "Spectro Bloom",
+    "category": "Echo",
+    "x": 434,
+    "y": 190,
+    "description": "Rare echo bloom, worth a detour at night."
+  }
+]

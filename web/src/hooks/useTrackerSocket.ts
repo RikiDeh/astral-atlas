@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import type {
+  ConnectionStatus,
+  TrackState,
+  TrackerPayload,
+  TrackerSnapshot,
+} from "../lib/types";
+import { TRACK_STATES } from "../lib/types";
+
+function isTrackState(value: unknown): value is TrackState {
+  return (
+    typeof value === "string" &&
+    (TRACK_STATES as readonly string[]).includes(value)
+  );
+}
+
+function parsePayload(raw: string): TrackerPayload | null {
+  try {
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    const x =
+      data.x === null ? null : typeof data.x === "number" ? data.x : Number.NaN;
+    const y =
+      data.y === null ? null : typeof data.y === "number" ? data.y : Number.NaN;
+    if (x !== null && !Number.isFinite(x)) return null;
+    if (y !== null && !Number.isFinite(y)) return null;
+    if (typeof data.confidence !== "number") return null;
+    if (!isTrackState(data.state)) return null;
+    if (typeof data.timestamp !== "number") return null;
+    return {
+      x,
+      y,
+      confidence: data.confidence,
+      state: data.state,
+      timestamp: data.timestamp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface TrackerSocket {
+  payload: TrackerSnapshot | null;
+  status: ConnectionStatus;
+  url: string;
+}
+
+/** Connect to the local tracker bridge, reconnecting with backoff. */
+export function useTrackerSocket(url: string): TrackerSocket {
+  const [payload, setPayload] = useState<TrackerSnapshot | null>(null);
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+
+  useEffect(() => {
+    let disposed = false;
+    let socket: WebSocket | null = null;
+    let retry = 0;
+    let timer: number | undefined;
+
+    const connect = (): void => {
+      if (disposed) return;
+      setStatus("connecting");
+      try {
+        socket = new WebSocket(url);
+      } catch {
+        setStatus("closed");
+        timer = window.setTimeout(connect, 1500);
+        return;
+      }
+
+      socket.onopen = () => {
+        retry = 0;
+        setStatus("open");
+      };
+
+      socket.onmessage = (event: MessageEvent<string>) => {
+        if (typeof event.data !== "string") return;
+        const parsed = parsePayload(event.data);
+        if (parsed !== null) {
+          setPayload({ ...parsed, receivedAt: Date.now() });
+        }
+      };
+
+      socket.onclose = () => {
+        if (disposed) return;
+        setStatus("closed");
+        const delay = Math.min(10_000, 1000 * 2 ** retry);
+        retry += 1;
+        timer = window.setTimeout(connect, delay);
+      };
+
+      socket.onerror = () => {
+        socket?.close();
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      socket?.close();
+    };
+  }, [url]);
+
+  return { payload, status, url };
+}

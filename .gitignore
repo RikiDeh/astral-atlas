@@ -18,4 +18,5 @@ web/dist/
 config.json
 assets/
 web/public/tiles/
+web/public/markers.json
 *.log

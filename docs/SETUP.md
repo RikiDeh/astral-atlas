@@ -1,6 +1,6 @@
 # Setup, Kalibrasi & Troubleshooting
 
-Dokumen ini menjelaskan Phase 1 (foundation) dan Phase 2 (capture & kalibrasi) yang sudah tersedia. Semua perintah dijalankan dari root project `wuwa-live-map/`.
+Dokumen ini menjelaskan setup Phase 1–4: foundation, capture, kalibrasi, CV engine, WebSocket bridge, dan web UI. Semua perintah dijalankan dari root project `wuwa-live-map/` kecuali yang ditandai `cd web`.
 
 ---
 
@@ -190,7 +190,7 @@ Jika muncul error `calibration was made for 2560x1440...`, jalankan ulang `calib
 
 ## 6. Pipeline Aset Peta
 
-Aset **tidak** masuk repo (`assets/` dan `web/public/tiles/` di-ignore). Sediakan gambar peta sendiri.
+Aset **tidak** masuk repo (`assets/`, `web/public/tiles/`, dan `web/public/markers.json` di-ignore). Sediakan gambar peta sendiri.
 
 ### Tile Leaflet
 
@@ -200,19 +200,23 @@ python scripts/generate_tiles.py ~/maps/jinzhou.png -o web/public/tiles --clean
 
 Output: `{z}/{x}/{y}.png` (XYZ, baris 0 di atas), edge tile dipadding transparan, dan `web/public/tiles/tiles.json` berisi `width`, `height`, `max_zoom`, `bounds`, dll.
 
-Contoh pemakaian nanti di Leaflet:
+UI memakai piramida dengan konvensi: **z = maxZoom adalah resolusi native**, z0 adalah seluruh peta. Karena itu `CRS.Simple` diskalakan `1 / 2^maxZoom` agar pin dan tile memakai koordinat piksel peta yang sama:
 
 ```js
-const map = L.map("map", { crs: L.CRS.Simple, minZoom: 0 });
+const crs = L.extend({}, L.CRS.Simple, {
+  transformation: new L.Transformation(1 / 2 ** maxZoom, 0, -1 / 2 ** maxZoom, 0),
+});
 L.tileLayer("/tiles/{z}/{x}/{y}.png", {
   tileSize: 256,
   minZoom: 0,
-  maxZoom: 3,
+  maxZoom,
   noWrap: true,
   tms: false,
-  bounds: [[-1080, 0], [0, 1920]],
-}).addTo(map);
+  bounds: [[-height, 0], [0, width]],
+});
 ```
+
+Manifest dibaca dari `/tiles/tiles.json`. Jika tile belum digenerate, UI tetap tampil dengan peringatan setup.
 
 ### Preprocessing untuk CV
 
@@ -225,41 +229,182 @@ Menghasilkan di `assets/cv/`:
 - `*_gray.png` — grayscale
 - `*_clahe.png` — grayscale + CLAHE
 - `*_edge.png` — CLAHE + Canny
-- `*_gray_global.png`, `*_clahe_global.png` — downscale 0.5× untuk ORB global search
+- `*_gray_global.png`, `*_clahe_global.png` — downscale 0.5× (varian eksperimen)
 
-Pipeline ini sama persis dengan yang nanti dipakai untuk crop minimap (PRD FR-3a).
+Pipeline ini sama dengan yang dipakai matcher untuk minimap (PRD FR-3a): grayscale + CLAHE `clipLimit=2.0`, `tileGridSize=(8,8)`. Varian ORB di atas hanya untuk eksperimen; runtime **tidak** memakai ORB.
 
 ---
 
-## 7. Test & Quality
+## 7. CV Matcher (Phase 3)
 
-```bash
-.venv/bin/python -m pytest
+### Cara kerja
+
+1. Crop ROI minimap, lalu grayscale + CLAHE (pipeline yang sama dengan peta).
+2. Buat donut mask `inner=26`, `outer=86` untuk membuang panah karakter dan bingkai kompas.
+3. Resize template dengan `scale_ratio` tetap (`1.640` pada baseline 1080p) dan resize mask dengan `INTER_NEAREST`.
+4. **Global search:** peta + template diperkecil 0.5×, dicocokkan dengan `cv2.matchTemplate(..., cv2.TM_CCOEFF_NORMED, mask=...)`, lalu di-refine pada resolusi penuh di jendela kecil.
+5. **Local tracking:** pencarian pada radius `local_search_radius` (default `180`) di sekitar posisi terakhir.
+6. Filter stabilitas: threshold `0.48`, `lost_lock_after=3`, jump gate `400 px`, EMA `0.35`.
+
+Parameter ada di `config.json`:
+
+```json
+"tracking": {
+  "confidence_threshold": 0.48,
+  "lost_lock_after": 3,
+  "max_jump_px": 400.0,
+  "ema_alpha": 0.35,
+  "local_search_radius": 180,
+  "mask_inner_radius": 26,
+  "mask_outer_radius": 86
+}
 ```
 
-Test mencakup config binding, geometri, kalkulasi skala, registry capture, tile pyramid, dan preprocessing. Test tidak butuh sesi grafis.
+### Probe matcher
+
+```bash
+# Baseline aset nyata (tanpa game)
+python scripts/match_probe.py --scale 1.64
+
+# Debug overlay + hasil JSON
+python scripts/match_probe.py --scale 1.64 --json \
+  --debug-out /tmp/opencode/match.png
+
+# Uji local tracking di sekitar koordinat tertentu
+python scripts/match_probe.py --scale 1.64 --local-from "1000,730" --radius 180
+```
+
+Output yang diharapkan pada aset Phase 0:
+
+```text
+scale       : 1.6400
+center      : x=1024.00 y=750.00
+confidence  : 0.6398 (global)
+threshold   : 0.48
+lock        : OK
+timing      : map init 2.3 ms, match 31.8 ms
+```
+
+Jika confidence jauh di bawah `0.48`, periksa skala, ROI, dan apakah gambar peta yang dipakai sama dengan saat kalibrasi.
 
 ---
 
-## 8. Troubleshooting
+## 8. Live Tracking & Web UI (Phase 4)
+
+### Jalankan tracker
+
+```bash
+# Live capture (butuh sesi grafis + kalibrasi)
+python scripts/run_tracker.py --map ~/maps/jinzhou.png
+
+# Replay screenshot (untuk mengembangkan UI tanpa game)
+python scripts/run_tracker.py --source image \
+  --image assets/sample_screen.png --map assets/sample_map_zoom_in.png
+
+# Tanpa WebSocket, hanya log posisi
+python scripts/run_tracker.py --map ~/maps/jinzhou.png --no-server
+```
+
+Tracker mengirim payload `{x, y, confidence, state, timestamp}` dengan target **5 Hz** ke `ws://127.0.0.1:8765`. Status yang dikirim: `LOCKED`, `SEARCHING`, `PAUSED`, `LOST_LOCK`; `DISCONNECTED` diturunkan oleh UI saat koneksi putus.
+
+Opsi penting:
+
+| Flag | Default | Keterangan |
+| :--- | :--- | :--- |
+| `--host` | `127.0.0.1` | `0.0.0.0` untuk akses LAN (opt-in) |
+| `--port` | `8765` | Port WebSocket |
+| `--fps` | `5` | Frekuensi update |
+| `--source` | `live` | `live` atau `image` |
+| `--duration` / `--loops` | tanpa batas | Berguna untuk smoke test |
+| `--quiet` | mati | Hanya cetak perubahan state |
+
+Bind LAN tidak punya autentikasi. Hanya gunakan di Wi-Fi/LAN tepercaya dan jangan port-forward ke internet.
+
+### Jalankan UI
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # cek TypeScript + build produksi
+```
+
+Endpoint WebSocket dapat dioverride dengan query string:
+
+```text
+http://localhost:5173/?ws=ws://192.168.1.20:8765
+```
+
+### Marker layer
+
+UI mencoba `/markers.json`; jika tidak ada, dipakai `/markers.example.json` (demo). Salin contoh untuk mulai mengedit:
+
+```bash
+cp web/public/markers.example.json web/public/markers.json
+```
+
+```json
+[
+  { "id": "chest-01", "name": "Fallen Caravan", "category": "Chest",
+    "x": 386, "y": 702, "description": "Opsional" }
+]
+```
+
+`x`/`y` memakai piksel gambar peta asli (origin kiri-atas). Kategori menjadi chip filter otomatis. Status "Logged" disimpan di `localStorage` browser, bukan di server. Panel marker mendukung pencarian, filter kategori, filter "Hide logged", centring ke marker, dan "Clear log".
+
+### Perilaku UI
+
+- **Live pin** diinterpolasi halus; state mengubah warna/animasi pin (`LOCKED` mint, `SEARCHING` brass, `PAUSED` amber, `LOST_LOCK` coral, `DISCONNECTED` slate).
+- **Auto-follow** aktif secara default; pan manual mematikannya. Toggle tersedia di panel Signal.
+- **Laptop/desktop:** panel Signal di kiri, Wayfinder Index di kanan. **Mobile:** tab Map/Signal/Index dengan drawer.
+- Jika tile belum ada, muncul peringatan berisi perintah `generate_tiles.py`.
+
+---
+
+## 9. Test & Quality
+
+```bash
+.venv/bin/python -m pytest     # 66 test: config, geometry, capture, tiles, CV, server
+.venv/bin/ruff check .
+cd web && npm run build
+```
+
+Test CV mencakup:
+
+- sintetis: template berskala, mask donut, global/local search;
+- state machine: pause, lost lock, re-lock, jump gate, EMA;
+- regresi aset nyata: `tests/test_cv_real.py` otomatis **skip** bila `assets/` tidak ada, dan menegaskan center `(1024,750) ± 3`, skor `>= 0.60`;
+- WebSocket: publish, replay payload terakhir ke client baru, multi-client, port conflict.
+
+Test tidak membutuhkan sesi grafis.
+
+---
+
+## 10. Troubleshooting
 
 | Gejala | Penyebab / solusi |
 | :--- | :--- |
-| `grim failed: -o and -g are mutually exclusive` | Sudah ditangani: region memakai `-g`, full screen memakai `-o`. Update kode jika memakai versi lama. |
+| `grim failed: -o and -g are mutually exclusive` | Sudah ditangani: region memakai `-g`, full screen memakai `-o`. |
 | `mss` menghasilkan layar hitam | Sesi Wayland. Gunakan `grim` (wlroots) atau tunggu dukungan portal. |
 | `OpenCV GUI is unavailable` | Tidak ada `DISPLAY`/`WAYLAND_DISPLAY`, atau OpenCV tanpa GUI. Pakai `--roi`, `--image`, atau argumen titik CLI. |
-| `calibration was made for ...` | Resolusi/scale layar berubah. Jalankan ulang kalibrasi. |
-| `scale_ratio is not set` | Jalankan `calibrate_scale.py` atau `calibrate_roi.py --scale-ratio`. |
+| `calibration was made for ...` | Resolusi layar berubah. Jalankan ulang kalibrasi. |
+| `scale_ratio is not set` | Jalankan `calibrate_scale.py`, `calibrate_roi.py --scale-ratio`, atau isi manual di `config.json`. |
 | `backend 'portal' is not available` | GNOME/KDE Wayland belum didukung. Gunakan sesi X11 atau compositor wlroots. |
 | Capture monitor salah di multi-monitor | Berikan `--output NAMA_MONITOR` saat kalibrasi/capture (Hyprland). |
 | `config file is not valid JSON` | Perbaiki/hapus `config.json`, lalu kalibrasi ulang. |
+| UI menampilkan "Chart tiles missing" | Jalankan `python scripts/generate_tiles.py <map.png> -o web/public/tiles --clean`, lalu reload. |
+| Pin tidak muncul, telemetry `DISCONNECTED` | Tracker belum jalan atau port beda. Cek `ws://127.0.0.1:8765`; override dengan `?ws=...`. |
+| UI dari HP tidak connect | Jalankan tracker dengan `--host 0.0.0.0` dan buka `?ws=ws://IP-PC:8765`. Pastikan firewall mengizinkan port. |
+| Confidence sering `PAUSED` | Skala/ROI salah, peta beda region, atau area gua/domain tanpa referensi. Cek `match_probe.py`. |
+| Posisi meloncat lalu `LOST_LOCK` | Jump gate bekerja. Jika sering terjadi, periksa tekstur peta dan threshold; global search akan melakukan re-lock. |
 
 Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang dipilih. Backend `grim` menambahkan offset monitor ke koordinat `-g`; backend lain memakai monitor primer.
 
 ---
 
-## 9. Langkah Berikutnya
+## 11. Langkah Berikutnya
 
-- **Phase 0:** kumpulkan peta referensi, rekaman minimap 1080p, dan ground truth untuk mengukur kelayakan matching.
-- **Phase 3:** engine ORB global + `matchTemplate` lokal, stability filter, regression report.
-- **Phase 4:** WebSocket bridge + UI Leaflet.
+- **Phase 5:** uji live di game (bergerak, teleport, menu, cutscene, gua), ukur lock rate/false-lock, dan tuning threshold pada rekaman nyata.
+- Tambahkan **frame-diff skip** untuk mengurangi beban saat karakter diam.
+- Profil CPU/RAM di 1080p dan 1440p; validasi backend Windows (`bettercam`) dan X11 (`mss`).
+- Opsional: overlay always-on-top, adapter data marker komunitas, dan dukungan multi-bahasa.
