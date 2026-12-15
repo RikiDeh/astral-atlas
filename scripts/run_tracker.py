@@ -26,8 +26,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tracker.bridge import BridgeError, load_bridge  # noqa: E402
 from tracker.capture import CaptureError, create_backend, detect_backend_name  # noqa: E402
 from tracker.config import AppConfig, CalibrationError, ConfigError  # noqa: E402
+from tracker.coordinates import WorldCoordinate, load_all_regions, resolve_fix  # noqa: E402
 from tracker.cv import MapMatcher, MatchingError, PositionTracker, TrackState  # noqa: E402
 from tracker.geometry import GeometryError, Region, parse_region  # noqa: E402
 from tracker.imageio import ImageIOError, read_image  # noqa: E402
@@ -102,6 +104,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Region id to tag on the WebSocket payload (e.g. ingame)",
     )
+    parser.add_argument(
+        "--bridge",
+        type=Path,
+        default=None,
+        help="Bridge transform (from calibrate_bridge.py) to map the match onto clean regions",
+    )
+    parser.add_argument(
+        "--maps",
+        type=Path,
+        default=Path("assets/maps"),
+        help="Region manifests dir used with --bridge",
+    )
     parser.add_argument("--roi", default=None, help="Override ROI x,y,w,h")
     parser.add_argument("--source", choices=("live", "image"), default=None)
     parser.add_argument("--image", type=Path, default=Path("assets/sample_screen.png"))
@@ -156,6 +170,16 @@ async def run(args: argparse.Namespace) -> int:
     host = args.host if args.host is not None else config.server.host
     port = args.port if args.port is not None else config.server.port
     server = None if args.no_server else TrackerServer(host, port)
+    bridge = None
+    bridge_regions = []
+    if args.bridge is not None:
+        try:
+            bridge = load_bridge(args.bridge)
+        except (BridgeError, OSError) as exc:
+            raise ConfigError(f"cannot load bridge {args.bridge}: {exc}") from exc
+        bridge_regions = load_all_regions(args.maps)
+        if not bridge_regions:
+            raise ConfigError(f"no region manifests in {args.maps}")
     period = 1.0 / args.fps if args.fps > 0 else 0.2
     deadline = time.monotonic() + args.duration if args.duration else None
 
@@ -201,6 +225,19 @@ async def run(args: argparse.Namespace) -> int:
                 payload = update.to_payload()
                 if args.region:
                     payload["region"] = args.region
+                if bridge is not None and update.has_position:
+                    world_x, world_y = bridge.apply(update.x, update.y)
+                    fix = resolve_fix(
+                        WorldCoordinate(x=world_x, y=world_y, z=0.0), bridge_regions
+                    )
+                    if fix is not None:
+                        payload["x"] = round(fix.x, 1)
+                        payload["y"] = round(fix.y, 1)
+                        payload["region"] = fix.region
+                    else:
+                        payload["x"] = None
+                        payload["y"] = None
+                        payload["state"] = "SEARCHING"
                 await server.publish(payload)
 
             if update.state != last_state or not args.quiet:
