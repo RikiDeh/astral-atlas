@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from tracker.coordinates import (
     RegionMeta,
     WorldCoordinate,
+    game_to_pixel,
     load_overworld_regions,
     parse_coordinate_text,
     resolve_fix,
@@ -27,6 +29,11 @@ MENGZHOU = RegionMeta(
     width=10 * 1024,
     height=7 * 1024,
 )
+
+# 华胥院药店 marker exported from Kuro's raw point data. The reference
+# screenshot (-6996,-733) was taken at Huaxu Academy with the HUD showing
+# "49m" to the objective, which pins the projection end-to-end.
+HUAXU_PHARMACY = (4837.21, 3168.89)
 
 
 def test_parse_comma_form() -> None:
@@ -54,8 +61,38 @@ def test_resolve_mengzhou() -> None:
     )
     assert fix is not None
     assert fix.region == "mengzhou"
-    assert 4600 < fix.x < 4630
-    assert 4140 < fix.y < 4170
+    assert 4640 < fix.x < 4650
+    assert 3030 < fix.y < 3045
+
+
+def test_screenshot_huaxu_anchor() -> None:
+    """The real screenshot's readout must land next to the Huaxu Academy shop."""
+    fix = resolve_overworld_fix(
+        WorldCoordinate(x=-6996.0, y=-733.0, z=-231.0), [MENGZHOU]
+    )
+    assert fix is not None
+    assert fix.region == "mengzhou"
+    assert 4878 < fix.x < 4886
+    assert 3208 < fix.y < 3217
+    # The in-game HUD in the same frame says the objective is 49 m away.
+    distance_px = math.dist((fix.x, fix.y), HUAXU_PHARMACY)
+    assert distance_px < 100  # ~52 game units at 1.205 px/unit
+
+
+def test_game_to_pixel_matches_kuro_tile_grid() -> None:
+    # 850 world units = 1024 px; tile X = floor(x/850 + 1); tile Y is north-up.
+    assert game_to_pixel(0.0, 0.0, min_tile_x=0, max_tile_y=0) == (1024.0, 0.0)
+    assert game_to_pixel(850.0, 850.0, min_tile_x=0, max_tile_y=0) == (2048.0, 1024.0)
+    # readout_y increases southward, so a negative y is north (top of the crop).
+    assert game_to_pixel(0.0, -850.0, min_tile_x=0, max_tile_y=1) == (1024.0, 0.0)
+
+
+def test_projection_is_not_vertically_mirrored() -> None:
+    north = resolve_overworld_fix(WorldCoordinate(-7194.0, -1600.0, 0.0), [MENGZHOU])
+    south = resolve_overworld_fix(WorldCoordinate(-7194.0, 700.0, 0.0), [MENGZHOU])
+    assert north is not None and south is not None
+    # readout_y increases southward, so a larger y is lower on the image.
+    assert south.y > north.y
 
 
 def test_resolve_outside_all_regions() -> None:
@@ -125,30 +162,27 @@ def test_resolve_fix_submap() -> None:
         width=6144,
         height=6144,
     )
-    # game=(0,0) sits at tile (1,1) -> pixel (1024,1024); displayed = game + origin/100.
-    from tracker.coordinates import SCENE_ORIGINS
-
-    ox, oy = SCENE_ORIGINS[900]
-    coord = WorldCoordinate(x=ox / 100.0, y=oy / 100.0, z=0.0)
-    fix = resolve_fix(coord, [tethys])
+    # (-800,-4200) is inside Tethys' tile bounds but outside the overworld.
+    coord = WorldCoordinate(x=-800.0, y=-4200.0, z=0.0)
+    fix = resolve_fix(coord, [tethys], frame=900)
     assert fix is not None
     assert fix.region == "tethys"
-    assert 1020 < fix.x < 1028 and 1020 < fix.y < 1028
+    assert abs(fix.x - game_to_pixel(-800.0, -4200.0, 0, 5)[0]) < 1e-6
+    assert abs(fix.y - game_to_pixel(-800.0, -4200.0, 0, 5)[1]) < 1e-6
 
 
 def test_resolve_fix_prefers_overworld() -> None:
-    from tracker.coordinates import SCENE_ORIGINS
-
-    # A coord that resolves inside both an overworld and a sub-map region.
+    # Local sub-map coordinates can overlap the overworld range, so the
+    # overworld wins unless the caller pins a frame.
     over = RegionMeta(
-        region="mengzhou",
+        region="jinzhou",
         frame=8,
-        min_x=-12,
-        max_x=-3,
-        min_y=-2,
+        min_x=-4,
+        max_x=6,
+        min_y=-8,
         max_y=4,
-        width=10240,
-        height=7168,
+        width=11 * 1024,
+        height=13 * 1024,
     )
     sub = RegionMeta(
         region="tethys",
@@ -160,8 +194,9 @@ def test_resolve_fix_prefers_overworld() -> None:
         width=6144,
         height=6144,
     )
-    ox, oy = SCENE_ORIGINS[900]
-    coord = WorldCoordinate(x=ox / 100.0, y=oy / 100.0, z=0.0)
+    coord = WorldCoordinate(x=0.0, y=0.0, z=0.0)
     fix = resolve_fix(coord, [sub, over])
-    # The overworld projection is out of bounds, so the sub-map wins here.
-    assert fix is not None and fix.region == "tethys"
+    assert fix is not None and fix.region == "jinzhou"
+
+    pinned = resolve_fix(coord, [sub, over], frame=900)
+    assert pinned is not None and pinned.region == "tethys"

@@ -94,6 +94,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--image", type=Path, default=None, help="Test a saved full frame")
     parser.add_argument("--dump-dir", type=Path, default=None, help="Save bands on failed reads")
     parser.add_argument("--debug", action="store_true", help="Print tight/wide OCR text")
+    parser.add_argument(
+        "--frame",
+        type=int,
+        default=None,
+        help=(
+            "Pin a scene/frame (e.g. 906 Lahai) when sub-map coordinates "
+            "overlap the overworld; default is auto (overworld first)"
+        ),
+    )
     return parser
 
 
@@ -217,7 +226,7 @@ async def run(args: argparse.Namespace) -> int:
             state = gate.offer(coord, timestamp)
             fix = None
             if state == LOCKED and gate.coord is not None:
-                resolved = resolve_fix(gate.coord, regions)
+                resolved = resolve_fix(gate.coord, regions, frame=args.frame)
                 if resolved is None:
                     # Confirmable read but outside every mapped region: don't
                     # publish a bogus dot; wait for a new consensus.

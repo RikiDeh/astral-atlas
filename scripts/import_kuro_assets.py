@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tracker.coordinates import game_to_pixel  # noqa: E402
 from tracker.preprocess import MODES, PreprocessParams, save_preprocessed_map  # noqa: E402
 from tracker.tiles import build_tile_pyramid  # noqa: E402
 
@@ -342,9 +343,8 @@ def export_region_markers(
 
             game_x = (float(raw_x) - origin_x) / 100.0
             game_y = (float(raw_y) - origin_y) / 100.0
-            px_x = (game_x / VIRTUAL_MAP_SIZE + 1.0 - min_x) * TILE_SIZE
-            # Kuro state-*.json y increases southward, while tileY increases northward
-            px_y = (max_y + game_y / VIRTUAL_MAP_SIZE) * TILE_SIZE
+            # Same projection the live tracker uses (tracker/coordinates.py).
+            px_x, px_y = game_to_pixel(game_x, game_y, min_x, max_y)
 
             if not (0 <= px_x <= width and 0 <= px_y <= height):
                 continue
