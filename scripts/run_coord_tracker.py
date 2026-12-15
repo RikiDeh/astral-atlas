@@ -12,9 +12,11 @@ Capture backends:
   workspace — always-on, like the minimap tracker.
 * ``grim``: full-screen capture (only while the game is the visible window).
 
-The small stylised font is noisy, so the reader takes the left-most text box
-that contains a comma (the ``X,Y`` pair) and a jump filter drops implausible
-reads, holding the last good fix briefly.
+The readout is a tiny, low-contrast font: the leading minus of ``X`` is often
+dropped when the date is in the same crop, while the internal minuses survive.
+The reader therefore takes the ``X`` sign from a tight crop and the magnitudes
+from a wider crop (see :mod:`tracker.ocr`), and a debounce gate requires two
+agreeing frames before locking (see :mod:`tracker.gate`).
 
 Example:
     python scripts/run_coord_tracker.py --backend portal --duration 300
@@ -24,8 +26,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import math
-import re
 import subprocess
 import sys
 import tempfile
@@ -40,30 +40,24 @@ if str(ROOT) not in sys.path:
 
 from tracker.config import AppConfig  # noqa: E402
 from tracker.coordinates import (  # noqa: E402
-    WorldCoordinate,
     load_all_regions,
-    parse_coordinate_text,
     resolve_fix,
 )
+from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
 from tracker.geometry import Region  # noqa: E402
+from tracker.ocr import CoordinateReader  # noqa: E402
 from tracker.server import ServerError, TrackerServer  # noqa: E402
 
-# Coordinate band in a 1920x1080 frame (y0, y1, x0, x1). x is kept narrow so
-# the trailing date/time does not merge with the coordinates.
-BAND = (1030, 1080, 0, 360)
-MAX_JUMP = 1500.0  # world units between accepted fixes (drops sign-flip reads)
-HOLD_SECONDS = 6.0  # keep the last fix this long after OCR stops agreeing
+# Band geometry in a 1920x1080 frame. The coordinate readout lives in the
+# bottom-left corner; the date/time follows it. Both are scaled with the window.
+BAND_Y = (1030, 1080)
+BAND_X1 = 440
+TIGHT_FRACTION = 0.11  # ends just after X,Y (keeps the leading minus)
+WIDE_FRACTION = 0.19  # includes the date (magnitudes only)
 
-_XY_RE = re.compile(r"(-?\d+)\s*,\s*(-?\d+)")
-_NUM_RE = re.compile(r"-?\d+")
+REFERENCE_SIZE = (1920, 1080)
 
-
-def preprocess_band(band_bgr):
-    # Invert only (no CLAHE): CLAHE was erasing the leading minus stroke.
-    gray = cv2.cvtColor(band_bgr, cv2.COLOR_BGR2GRAY)
-    gray = 255 - gray
-    gray = cv2.resize(gray, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC)
-    return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+DUMP_LIMIT = 20
 
 
 def grab_full_screen():
@@ -80,40 +74,10 @@ def grab_full_screen():
 
 def band_from_full(image):
     height, width = image.shape[:2]
-    y0, y1, x0, x1 = BAND
-    return image[int(y0 * height / 1080):int(y1 * height / 1080), int(x0 * width / 1920):int(x1 * width / 1920)]
-
-
-def parse_xy(text_or_boxes):
-    """Return (x, y) from the leftmost comma-bearing box, else first numbers."""
-    if isinstance(text_or_boxes, list):
-        boxes = sorted(
-            text_or_boxes,
-            key=lambda entry: min(point[0] for point in entry[0]),
-        )
-        for entry in boxes:
-            match = _XY_RE.search(entry[1])
-            if match:
-                return float(match.group(1)), float(match.group(2))
-        text = " ".join(entry[1] for entry in boxes)
-    else:
-        text = text_or_boxes
-    match = _XY_RE.search(text)
-    if match:
-        return float(match.group(1)), float(match.group(2))
-    numbers = _NUM_RE.findall(text)
-    if len(numbers) >= 2:
-        return float(numbers[0]), float(numbers[1])
-    return None
-
-
-def read_xy(engine, band_bgr):
-    result, _ = engine(preprocess_band(band_bgr))
-    if not result:
-        return None, "", 0.0
-    text = " ".join(entry[1] for entry in result)
-    score = max(float(entry[2]) for entry in result)
-    return parse_xy(result), text, score
+    y0 = int(BAND_Y[0] * height / REFERENCE_SIZE[1])
+    y1 = int(BAND_Y[1] * height / REFERENCE_SIZE[1])
+    x1 = max(1, int(BAND_X1 * width / REFERENCE_SIZE[0]))
+    return image[y0:y1, 0:x1]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -121,13 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=Path("config.json"))
     parser.add_argument("--maps", type=Path, default=ROOT / "assets" / "maps")
     parser.add_argument("--backend", choices=("portal", "grim"), default="portal")
-    parser.add_argument("--fps", type=float, default=2.5)
+    parser.add_argument("--fps", type=float, default=2.0)
     parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--no-server", action="store_true")
     parser.add_argument("--once", action="store_true", help="Single frame, then exit")
     parser.add_argument("--image", type=Path, default=None, help="Test a saved full frame")
+    parser.add_argument("--dump-dir", type=Path, default=None, help="Save bands on failed reads")
+    parser.add_argument("--debug", action="store_true", help="Print tight/wide OCR text")
     return parser
 
 
@@ -145,31 +111,46 @@ async def run(args: argparse.Namespace) -> int:
 
     portal = None
     band_region = None
-    if args.image is None and args.backend == "portal":
-        from tracker.capture.portal_backend import PortalBackend
+    size = None
+    if args.image is not None:
+        image = cv2.imread(str(args.image))
+        if image is None:
+            raise SystemExit(f"cannot read {args.image}")
+        size = (image.shape[1], image.shape[0])
+        band = band_from_full(image)
+    else:
+        image = None
+        band = None
+        if args.backend == "portal":
+            from tracker.capture.portal_backend import PortalBackend
 
-        portal = PortalBackend()
-        portal.start()
-        size = portal.screen_size()
-        sx, sy = size.width / 1920.0, size.height / 1080.0
-        y0, y1, x0, x1 = BAND
-        band_region = Region(
-            x=int(x0 * sx),
-            y=int(y0 * sy),
-            width=max(1, int((x1 - x0) * sx)),
-            height=max(1, int((y1 - y0) * sy)),
-        )
+            portal = PortalBackend()
+            portal.start()
+            win = portal.screen_size()
+            size = (win.width, win.height)
+            sy = win.height / REFERENCE_SIZE[1]
+            sx = win.width / REFERENCE_SIZE[0]
+            band_region = Region(
+                x=0,
+                y=int(BAND_Y[0] * sy),
+                width=max(1, int(BAND_X1 * sx)),
+                height=max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
+            )
+        else:
+            probe = grab_full_screen()
+            if probe is None:
+                raise SystemExit("grim capture failed")
+            size = (probe.shape[1], probe.shape[0])
 
-    image = cv2.imread(str(args.image)) if args.image is not None else None
-    if args.image is not None and image is None:
-        if portal is not None:
-            portal.stop()
-        raise SystemExit(f"cannot read {args.image}")
+    tight_px = max(1, int(TIGHT_FRACTION * size[0]))
+    wide_px = max(tight_px + 1, int(WIDE_FRACTION * size[0]))
+    reader = CoordinateReader(engine, tight_px, wide_px)
+    reader.warmup()
 
     host = args.host if args.host is not None else config.server.host
     port = args.port if args.port is not None else config.server.port
     server = None if args.no_server else TrackerServer(host, port)
-    period = 1.0 / args.fps if args.fps > 0 else 0.4
+    period = 1.0 / args.fps if args.fps > 0 else 0.5
     deadline = time.monotonic() + args.duration if args.duration else None
 
     if portal is not None:
@@ -177,72 +158,94 @@ async def run(args: argparse.Namespace) -> int:
     if server is not None:
         await server.start()
         print(f"websocket: ws://{host}:{server.port}", flush=True)
-    print(f"maps     : {len(regions)} regions | fps={args.fps}", flush=True)
+    print(
+        f"maps     : {len(regions)} regions | fps={args.fps} | "
+        f"crops tight={tight_px}px wide={wide_px}px",
+        flush=True,
+    )
 
-    last_xy: tuple[float, float] | None = None
+    gate = FixGate(confirm_frames=1 if (args.once or args.image is not None) else 2)
     last_fix = None
-    last_fix_time = 0.0
+    failures = 0
+    dumps = 0
+    if args.dump_dir is not None:
+        args.dump_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        def read_frame():
-            if image is not None:
-                band = band_from_full(image)
-            elif portal is not None:
-                band = portal.grab(band_region).image
-            else:
-                full = grab_full_screen()
-                band = band_from_full(full) if full is not None else None
-            if band is None:
-                return None, "", 0.0
-            return read_xy(engine, band)
-
         while True:
             started = time.monotonic()
             timestamp = time.time()
+
+            def read_frame():
+                if image is not None:
+                    grabbed = band
+                elif portal is not None:
+                    grabbed = portal.grab(band_region).image
+                else:
+                    full = grab_full_screen()
+                    if full is None:
+                        return None, None
+                    grabbed = band_from_full(full)
+                if grabbed is None:
+                    return None, None
+                return reader.read(grabbed), grabbed
+
             try:
                 # OCR is blocking; run it off the event loop so the WebSocket
                 # server keeps accepting clients during the first (slow) model
                 # load and each frame.
-                xy, text, score = await asyncio.to_thread(read_frame)
+                result, frame = await asyncio.to_thread(read_frame)
             except Exception as exc:  # noqa: BLE001 - keep tracking through hiccups
-                xy, text, score = None, "", 0.0
+                result, frame = None, None
                 print(f"  capture error: {exc}", flush=True)
 
-            accepted = False
-            if xy is not None and (
-                last_xy is None or math.dist(xy, last_xy) <= MAX_JUMP
-            ):
-                fix = resolve_fix(WorldCoordinate(xy[0], xy[1], 0.0), regions)
-                if fix is not None:
-                    accepted = True
-                    last_xy = xy
-                    last_fix = fix
-                    last_fix_time = timestamp
-                else:
-                    coord = parse_coordinate_text(text)
-                    if coord is not None:
-                        fix = resolve_fix(coord, regions)
-                        if fix is not None:
-                            accepted = True
-                            last_xy = (coord.x, coord.y)
-                            last_fix = fix
-                            last_fix_time = timestamp
+            coord = result.coord if result is not None else None
+            if coord is None:
+                failures += 1
+                if (
+                    args.dump_dir is not None
+                    and frame is not None
+                    and dumps < DUMP_LIMIT
+                    and failures % 10 == 0
+                ):
+                    path = args.dump_dir / f"band_fail_{dumps:03d}.png"
+                    cv2.imwrite(str(path), frame)
+                    dumps += 1
+            else:
+                failures = 0
 
-            if accepted and last_fix is not None:
+            state = gate.offer(coord, timestamp)
+            fix = None
+            if state == LOCKED and gate.coord is not None:
+                resolved = resolve_fix(gate.coord, regions)
+                if resolved is None:
+                    # Confirmable read but outside every mapped region: don't
+                    # publish a bogus dot; wait for a new consensus.
+                    gate.reset()
+                    state = SEARCHING
+                else:
+                    last_fix = resolved
+                    fix = resolved
+            elif state == PAUSED:
+                fix = last_fix
+
+            if state == LOCKED and fix is not None:
                 payload = {
-                    "x": round(last_fix.x, 1),
-                    "y": round(last_fix.y, 1),
-                    "confidence": round(min(1.0, max(score, 0.0)), 3),
-                    "state": "LOCKED",
+                    "x": round(fix.x, 1),
+                    "y": round(fix.y, 1),
+                    "confidence": round(min(1.0, result.confidence), 3)
+                    if result is not None
+                    else 0.0,
+                    "state": LOCKED,
                     "timestamp": timestamp,
-                    "region": last_fix.region,
+                    "region": fix.region,
                 }
-            elif last_fix is not None and timestamp - last_fix_time <= HOLD_SECONDS:
+            elif state == PAUSED and last_fix is not None:
                 payload = {
                     "x": round(last_fix.x, 1),
                     "y": round(last_fix.y, 1),
                     "confidence": 0.0,
-                    "state": "PAUSED",
+                    "state": PAUSED,
                     "timestamp": timestamp,
                     "region": last_fix.region,
                 }
@@ -251,7 +254,7 @@ async def run(args: argparse.Namespace) -> int:
                     "x": None,
                     "y": None,
                     "confidence": 0.0,
-                    "state": "SEARCHING",
+                    "state": SEARCHING,
                     "timestamp": timestamp,
                     "region": None,
                 }
@@ -260,9 +263,15 @@ async def run(args: argparse.Namespace) -> int:
                 await server.publish(payload)
 
             stamp = time.strftime("%H:%M:%S", time.localtime(timestamp))
+            detail = ""
+            if args.debug and result is not None:
+                detail = f" | tight={result.tight_text!r} wide={result.wide_text!r}"
+            elif result is not None:
+                detail = f" | {result.wide_text[:42]!r}"
             print(
                 f"[{stamp}] {payload['state']:<9} region={payload['region']} "
-                f"x={payload['x']} y={payload['y']} conf={payload['confidence']} | {text[:44]!r}",
+                f"x={payload['x']} y={payload['y']} "
+                f"conf={payload['confidence']}{detail}",
                 flush=True,
             )
             if args.once or (args.image is not None and args.duration is None):

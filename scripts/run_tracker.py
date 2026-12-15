@@ -108,7 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--bridge",
         type=Path,
         default=None,
-        help="Bridge transform (from calibrate_bridge.py) to map the match onto clean regions",
+        help=(
+            "DEPRECATED: bridge transform for the minimap tracker; prefer "
+            "scripts/run_coord_tracker.py, which reads coordinates directly"
+        ),
     )
     parser.add_argument(
         "--maps",
@@ -173,6 +176,12 @@ async def run(args: argparse.Namespace) -> int:
     bridge = None
     bridge_regions = []
     if args.bridge is not None:
+        print(
+            "warning: --bridge is deprecated; use scripts/run_coord_tracker.py, "
+            "which reads the in-game coordinates directly",
+            file=sys.stderr,
+            flush=True,
+        )
         try:
             bridge = load_bridge(args.bridge)
         except (BridgeError, OSError) as exc:

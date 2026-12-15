@@ -1,5 +1,12 @@
 """Bridge between the in-game reference-map pixels and real world coordinates.
 
+.. deprecated::
+    Superseded by :mod:`tracker.ocr`. The window capture contains the actual
+    bottom-left coordinate readout, so ``scripts/run_coord_tracker.py`` reads
+    the world coordinates directly and no screenshot-to-world calibration is
+    needed. The bridge is kept only for the legacy minimap tracker
+    (``scripts/run_tracker.py --bridge``) and may be removed later.
+
 The portal (window) tracker reads the minimap and reports the player position in
 the pixels of an in-game reference screenshot (``sample_map_zoom_in.png``). That
 map is a different render from the clean Kuro tiles, so to place the dot on the
