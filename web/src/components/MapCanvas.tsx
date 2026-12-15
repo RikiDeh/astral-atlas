@@ -308,7 +308,7 @@ export function MapCanvas({
     };
     animationRef.current = requestAnimationFrame(step);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [position?.x, position?.y]);
+  }, [position?.x, position?.y, mapVersion]);
 
   useEffect(() => {
     const marker = liveMarkerRef.current;
@@ -359,7 +359,7 @@ export function MapCanvas({
       duration: 0.45,
       easeLinearity: 0.25,
     });
-  }, [follow, position?.x, position?.y]);
+  }, [follow, position?.x, position?.y, mapVersion]);
 
   const syncVisibleMarkers = useCallback(() => {
     const map = mapRef.current;
