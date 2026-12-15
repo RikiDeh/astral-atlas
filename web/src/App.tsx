@@ -113,17 +113,21 @@ export default function App() {
       .map(([name, count]) => ({ name, count, color: categoryColor(name) }));
   }, [markers]);
 
-  const visibleMarkers = useMemo(() => {
+  const searchedMarkers = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return markers.filter((marker) => {
       if (hiddenCategories.has(marker.category)) return false;
-      if (hideCollected && collected.has(marker.id)) return false;
       if (!needle) return true;
       const haystack =
         `${marker.name} ${marker.category} ${marker.description ?? ""}`.toLowerCase();
       return haystack.includes(needle);
     });
-  }, [markers, hiddenCategories, hideCollected, collected, query]);
+  }, [markers, hiddenCategories, query]);
+
+  const visibleMarkers = useMemo(() => {
+    if (!hideCollected) return searchedMarkers;
+    return searchedMarkers.filter((marker) => !collected.has(marker.id));
+  }, [searchedMarkers, hideCollected, collected]);
 
   const state: TrackState =
     status === "open" ? payload?.state ?? "SEARCHING" : "DISCONNECTED";

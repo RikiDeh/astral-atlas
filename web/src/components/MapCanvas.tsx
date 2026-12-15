@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import { categoryColor, toLatLng } from "../lib/mapCoords";
 import type { MapMarker, TrackState } from "../lib/types";
@@ -23,20 +23,6 @@ interface MapCanvasProps {
   onSelectMarker: (id: string | null) => void;
   onManualPan: () => void;
   onTileError: () => void;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      })[character] ?? character,
-  );
 }
 
 function liveIcon(state: TrackState): L.DivIcon {
@@ -85,7 +71,51 @@ export function MapCanvas({
   const onManualPanRef = useRef(onManualPan);
   const onSelectRef = useRef(onSelectMarker);
   const onTileErrorRef = useRef(onTileError);
+  const markerRefsRef = useRef<Map<string, L.CircleMarker>>(new Map());
+  const markerColorRef = useRef<Map<string, string>>(new Map());
+  const rendererRef = useRef<L.Canvas | null>(null);
+  const prevCollectedRef = useRef<Set<string>>(new Set());
+  const prevSelectedRef = useRef<string | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
+
+  // Latest-value refs let the per-marker style updates avoid rebuilding 8k+
+  // canvas layers whenever the log or selection changes.
+  const collectedRef = useRef(collected);
+  collectedRef.current = collected;
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+
+  const styleMarker = useCallback((marker: L.CircleMarker, id: string) => {
+    const color = markerColorRef.current.get(id) ?? "#d8b56a";
+    if (selectedRef.current === id) {
+      marker.setStyle({
+        radius: 8,
+        weight: 2.5,
+        color: "#ffffff",
+        fillColor: color,
+        fillOpacity: 1,
+        opacity: 1,
+      });
+    } else if (collectedRef.current.has(id)) {
+      marker.setStyle({
+        radius: 3.2,
+        weight: 1,
+        color: "#48535e",
+        fillColor: "#5c6b78",
+        fillOpacity: 0.35,
+        opacity: 0.5,
+      });
+    } else {
+      marker.setStyle({
+        radius: 4.5,
+        weight: 1,
+        color,
+        fillColor: color,
+        fillOpacity: 0.85,
+        opacity: 0.95,
+      });
+    }
+  }, []);
 
   useEffect(() => {
     onManualPanRef.current = onManualPan;
@@ -182,6 +212,7 @@ export function MapCanvas({
 
     const layer = L.layerGroup().addTo(map);
     markerLayerRef.current = layer;
+    rendererRef.current = L.canvas({ padding: 0.5 });
 
     const observer = new ResizeObserver(() => {
       map.invalidateSize({ pan: false });
@@ -199,6 +230,11 @@ export function MapCanvas({
       }
       liveMarkerRef.current = null;
       markerLayerRef.current = null;
+      markerRefsRef.current.clear();
+      markerColorRef.current.clear();
+      rendererRef.current = null;
+      prevCollectedRef.current = new Set();
+      prevSelectedRef.current = null;
       initialViewRef.current = null;
       hasFollowedRef.current = false;
       map.remove();
@@ -262,7 +298,7 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || focus === null) return;
-    const zoom = maxZoom;
+    const zoom = Math.max(0, maxZoom - 2);
     const size = map.getSize();
     // Tile zoom z maps the native image by 2^(z - maxZoom); keep the viewport
     // inside the chart so focusing an edge marker never reveals empty canvas.
@@ -309,44 +345,62 @@ export function MapCanvas({
     const layer = markerLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
+    markerRefsRef.current.clear();
+    markerColorRef.current.clear();
 
+    const renderer = rendererRef.current ?? undefined;
     for (const item of markers) {
       const color = categoryColor(item.category);
-      const classes = [
-        "map-marker",
-        collected.has(item.id) ? "is-collected" : "",
-        selectedId === item.id ? "is-selected" : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
-      const icon = L.divIcon({
-        className: "map-marker-shell",
-        html: `
-          <div class="${classes}" style="--marker-color:${color}">
-            <span class="map-marker__diamond"></span>
-            <span class="map-marker__dot"></span>
-            <span class="map-marker__check">✓</span>
-          </div>`,
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-      });
-      const marker = L.marker(toLatLng(item.x, item.y), {
-        icon,
-        title: item.name,
-        keyboard: true,
+      const marker = L.circleMarker(toLatLng(item.x, item.y), {
+        renderer,
+        radius: 4.5,
+        weight: 1,
+        color,
+        fillColor: color,
+        fillOpacity: 0.85,
+        opacity: 0.95,
         bubblingMouseEvents: false,
-        zIndexOffset: selectedId === item.id ? 800 : 0,
-      });
-      marker.bindTooltip(escapeHtml(item.name), {
-        direction: "top",
-        offset: [0, -12],
-        className: "marker-tooltip",
-        opacity: 1,
       });
       marker.on("click", () => onSelectRef.current(item.id));
       marker.addTo(layer);
+      markerRefsRef.current.set(item.id, marker);
+      markerColorRef.current.set(item.id, color);
+      styleMarker(marker, item.id);
     }
-  }, [markers, collected, selectedId, mapVersion]);
+
+    prevCollectedRef.current = new Set(collectedRef.current);
+    prevSelectedRef.current = selectedRef.current;
+  }, [markers, mapVersion, styleMarker]);
+
+  // Logged state changes only touch the markers that actually changed, so
+  // toggling a find never rebuilds the whole canvas layer.
+  useEffect(() => {
+    const previous = prevCollectedRef.current;
+    const current = collected;
+    const refs = markerRefsRef.current;
+    const changed = new Set<string>();
+    for (const id of current) if (!previous.has(id)) changed.add(id);
+    for (const id of previous) if (!current.has(id)) changed.add(id);
+    for (const id of changed) {
+      const marker = refs.get(id);
+      if (marker) styleMarker(marker, id);
+    }
+    prevCollectedRef.current = new Set(current);
+  }, [collected, styleMarker]);
+
+  useEffect(() => {
+    const refs = markerRefsRef.current;
+    const previous = prevSelectedRef.current;
+    if (previous !== null) {
+      const marker = refs.get(previous);
+      if (marker) styleMarker(marker, previous);
+    }
+    if (selectedId !== null) {
+      const marker = refs.get(selectedId);
+      if (marker) styleMarker(marker, selectedId);
+    }
+    prevSelectedRef.current = selectedId;
+  }, [selectedId, styleMarker]);
 
   const zoomIn = () => mapRef.current?.zoomIn(0.5);
   const zoomOut = () => mapRef.current?.zoomOut(0.5);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { MapMarker } from "../lib/types";
 import { categoryColor, roundCoord } from "../lib/mapCoords";
 
@@ -67,14 +67,30 @@ export function MarkerPanel({
   const listRef = useRef<HTMLDivElement | null>(null);
   const progress = totalCount === 0 ? 0 : (collected.size / totalCount) * 100;
 
+  // The imported regions ship thousands of marks; rendering them all at once
+  // freezes the browser. Window the list and grow it on demand.
+  const PAGE = 200;
+  const [limit, setLimit] = useState(PAGE);
+  const shown = markers.slice(0, limit);
+
+  useEffect(() => {
+    setLimit(PAGE);
+  }, [query, hiddenCategories, hideCollected]);
+
   useEffect(() => {
     if (!selected) return;
+    const index = markers.findIndex((marker) => marker.id === selected.id);
+    if (index >= limit) {
+      setLimit(index + PAGE / 2);
+      return;
+    }
     const list = listRef.current;
     if (!list) return;
     const selector = `[data-marker-id="${CSS.escape(selected.id)}"]`;
     const node = list.querySelector<HTMLElement>(selector);
     node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [selected?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, limit]);
 
   return (
     <section className="index hud-panel" aria-label="Wayfinder index">
@@ -191,7 +207,7 @@ export function MarkerPanel({
             </button>
           </div>
         ) : (
-          markers.map((marker) => {
+          shown.map((marker) => {
             const isCollected = collected.has(marker.id);
             const isSelected = selected?.id === marker.id;
             return (
@@ -233,6 +249,16 @@ export function MarkerPanel({
           })
         )}
       </div>
+
+      {markers.length > limit ? (
+        <button
+          type="button"
+          className="index__more ghost-button"
+          onClick={() => setLimit((value) => value + PAGE)}
+        >
+          Load more · {shown.length} / {markers.length}
+        </button>
+      ) : null}
 
       <footer className="index__foot">
         <span>{sourceLabel}</span>
