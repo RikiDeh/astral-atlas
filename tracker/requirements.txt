@@ -3,7 +3,11 @@ numpy>=1.26.0
 mss>=9.0.1
 websockets>=12.0
 Pillow>=10.2.0
+onnxruntime>=1.17.0
 pytest>=8.0.0
+
+# Optional: general-purpose OCR fallback (--reader rapid)
+# rapidocr-onnxruntime>=1.3
 
 # Optional platform-specific capture backends:
 # Linux (X11/Wayland): pip install fastgrab

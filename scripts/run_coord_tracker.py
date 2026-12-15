@@ -43,6 +43,7 @@ from tracker.coordinates import (  # noqa: E402
     load_all_regions,
     resolve_fix,
 )
+from tracker.ctc import CtcReader, resolve_model_path  # noqa: E402
 from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
 from tracker.geometry import Region  # noqa: E402
 from tracker.ocr import CoordinateReader  # noqa: E402
@@ -80,6 +81,44 @@ def band_from_full(image):
     return image[y0:y1, 0:x1]
 
 
+def band_top(frame_height: int) -> int:
+    return int(BAND_Y[0] * frame_height / REFERENCE_SIZE[1])
+
+
+def build_reader(args: argparse.Namespace, size: tuple[int, int]):
+    """Prefer the 1 MB CTC model; fall back to general OCR only if needed."""
+    if args.reader in ("auto", "ctc"):
+        path = resolve_model_path(args.ctc_model)
+        if path.is_file():
+            try:
+                reader = CtcReader(path, size)
+                reader.warmup()
+                return reader, f"ctc ({path.name})"
+            except Exception as exc:  # noqa: BLE001 - report and fall back
+                if args.reader == "ctc":
+                    raise SystemExit(f"CTC reader failed: {exc}") from exc
+                print(f"reader   : ctc unavailable ({exc}); using RapidOCR", flush=True)
+        elif args.reader == "ctc":
+            raise SystemExit(
+                f"CTC model not found: {path}\n"
+                "Run: python scripts/fetch_ctc_model.py"
+            )
+
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError:
+        raise SystemExit(
+            "No OCR reader available. Run scripts/fetch_ctc_model.py for the "
+            "fast 1 MB CTC model, or pip install rapidocr-onnxruntime."
+        ) from None
+
+    tight_px = max(1, int(TIGHT_FRACTION * size[0]))
+    wide_px = max(tight_px + 1, int(WIDE_FRACTION * size[0]))
+    reader = CoordinateReader(RapidOCR(), tight_px, wide_px)
+    reader.warmup()
+    return reader, f"rapidocr (tight {tight_px}px, wide {wide_px}px)"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("config.json"))
@@ -93,7 +132,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--once", action="store_true", help="Single frame, then exit")
     parser.add_argument("--image", type=Path, default=None, help="Test a saved full frame")
     parser.add_argument("--dump-dir", type=Path, default=None, help="Save bands on failed reads")
-    parser.add_argument("--debug", action="store_true", help="Print tight/wide OCR text")
+    parser.add_argument("--debug", action="store_true", help="Print the OCR text")
+    parser.add_argument(
+        "--reader",
+        choices=("auto", "ctc", "rapid"),
+        default="auto",
+        help="Coordinate reader (auto: CTC model if present, else RapidOCR)",
+    )
+    parser.add_argument(
+        "--ctc-model",
+        type=Path,
+        default=None,
+        help="Path to coord_ctc_v1.onnx (default: assets/models/ or WUWA_CTC_MODEL)",
+    )
     parser.add_argument(
         "--frame",
         type=int,
@@ -107,19 +158,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def run(args: argparse.Namespace) -> int:
-    try:
-        from rapidocr_onnxruntime import RapidOCR
-    except ImportError:
-        raise SystemExit("RapidOCR missing: pip install rapidocr-onnxruntime") from None
-
     config = AppConfig.load_or_default(args.config)
     regions = load_all_regions(args.maps)
     if not regions:
         raise SystemExit(f"no region manifests in {args.maps}")
-    engine = RapidOCR()
 
     portal = None
     band_region = None
+    band_origin = (0, 0)
     size = None
     if args.image is not None:
         image = cv2.imread(str(args.image))
@@ -127,6 +173,7 @@ async def run(args: argparse.Namespace) -> int:
             raise SystemExit(f"cannot read {args.image}")
         size = (image.shape[1], image.shape[0])
         band = band_from_full(image)
+        band_origin = (0, band_top(size[1]))
     else:
         image = None
         band = None
@@ -145,16 +192,15 @@ async def run(args: argparse.Namespace) -> int:
                 width=max(1, int(BAND_X1 * sx)),
                 height=max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
             )
+            band_origin = (0, band_region.y)
         else:
             probe = grab_full_screen()
             if probe is None:
                 raise SystemExit("grim capture failed")
             size = (probe.shape[1], probe.shape[0])
+            band_origin = (0, band_top(size[1]))
 
-    tight_px = max(1, int(TIGHT_FRACTION * size[0]))
-    wide_px = max(tight_px + 1, int(WIDE_FRACTION * size[0]))
-    reader = CoordinateReader(engine, tight_px, wide_px)
-    reader.warmup()
+    reader, reader_label = build_reader(args, size)
 
     host = args.host if args.host is not None else config.server.host
     port = args.port if args.port is not None else config.server.port
@@ -168,8 +214,7 @@ async def run(args: argparse.Namespace) -> int:
         await server.start()
         print(f"websocket: ws://{host}:{server.port}", flush=True)
     print(
-        f"maps     : {len(regions)} regions | fps={args.fps} | "
-        f"crops tight={tight_px}px wide={wide_px}px",
+        f"maps     : {len(regions)} regions | fps={args.fps} | reader={reader_label}",
         flush=True,
     )
 
@@ -197,7 +242,7 @@ async def run(args: argparse.Namespace) -> int:
                     grabbed = band_from_full(full)
                 if grabbed is None:
                     return None, None
-                return reader.read(grabbed), grabbed
+                return reader.read(grabbed, band_origin), grabbed
 
             try:
                 # OCR is blocking; run it off the event loop so the WebSocket
@@ -274,9 +319,11 @@ async def run(args: argparse.Namespace) -> int:
             stamp = time.strftime("%H:%M:%S", time.localtime(timestamp))
             detail = ""
             if args.debug and result is not None:
-                detail = f" | tight={result.tight_text!r} wide={result.wide_text!r}"
+                detail = f" | text={result.tight_text!r}"
+                if result.wide_text:
+                    detail += f" wide={result.wide_text!r}"
             elif result is not None:
-                detail = f" | {result.wide_text[:42]!r}"
+                detail = f" | {result.tight_text[:42]!r}"
             print(
                 f"[{stamp}] {payload['state']:<9} region={payload['region']} "
                 f"x={payload['x']} y={payload['y']} "

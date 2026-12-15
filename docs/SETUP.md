@@ -404,6 +404,70 @@ cp web/public/markers.example.json web/public/markers.json
 
 ---
 
+## 8b. Live Map Koordinat (OCR)
+
+Mode ini membaca angka `X,Y,Z` di kiri-bawah HUD dan memetakan langsung ke
+peta region Kuro. Dot berada di posisi asli; minimap tidak dicocokkan ke peta.
+
+### Siapkan aset (sekali)
+
+```bash
+python scripts/import_kuro_assets.py --region all --workers 12
+python scripts/build_web_regions.py --all-overworld
+python scripts/fetch_ctc_model.py
+```
+
+`import_kuro_assets.py` mengunduh tile resmi Kuro + marker komunitas ke
+`assets/` (git-ignored). `build_web_regions.py` membuat tile pyramid dan
+`web/public/regions.json`. `fetch_ctc_model.py` mengunduh model OCR 1 MB dari
+IMAO (GPL-3.0) ke `assets/models/`; model **tidak** ikut di-commit.
+
+### Jalankan
+
+```bash
+# Window capture: tetap membaca game saat pindah workspace
+python scripts/run_coord_tracker.py --backend portal --fps 2
+
+# Uji offline memakai screenshot nyata (tanpa game)
+python scripts/run_coord_tracker.py --image assets/sample_screen.png \
+  --once --no-server --debug
+```
+
+Opsi penting:
+
+| Flag | Default | Keterangan |
+| :--- | :--- | :--- |
+| `--reader` | `auto` | `auto` memakai CTC bila model ada, `rapid` memaksa RapidOCR |
+| `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
+| `--fps` | `2` | 1–3 cukup; OCR CTC ~1 ms/frame |
+| `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai |
+| `--debug` | mati | Tampilkan teks hasil OCR |
+
+### Cara membaca koordinat
+
+- HUD dibaca dari strip kiri-bawah yang diskalakan dengan
+  `min(width/1600, height/900)`; tidak ada resolusi yang di-hardcode.
+- Model CTC dilatih pada font HUD ini. Dua channel dicoba: luminance dan
+  `min(R,G,B)` (latar hangat/terang tidak menenggelamkan teks abu-abu).
+- Proyeksi memakai grid tile Kuro yang sama dengan importer marker:
+  `px = (x/850 + 1 - min_tile_x) * 1024`,
+  `py = (max_tile_y + y/850) * 1024`.
+- Gate meminta dua frame yang sama sebelum lock pertama, lalu menahan posisi
+  terakhir selama 6 detik bila pembacaan gagal (menu, flash, transisi).
+
+### Troubleshooting
+
+| Gejala | Solusi |
+| :--- | :--- |
+| `CTC model not found` | Jalankan `python scripts/fetch_ctc_model.py` |
+| `onnxruntime is required` | `pip install onnxruntime` lalu ulangi |
+| Teks terbaca tapi region `None` | Pastikan aset region lengkap; `--debug` untuk melihat angka |
+| Dot di region salah saat di sub-map | Pakai `--frame` sesuai scene (mis. `906` Lahai) |
+| OCR sering gagal | Pastikan UI koordinat aktif di pengaturan game; coba `--reader rapid` |
+| Frame rate berat di PC lemah | Turunkan `--fps 1` dan tutup UI berat; model CTC tetap ringan |
+
+---
+
 ## 9. Test & Quality
 
 ```bash

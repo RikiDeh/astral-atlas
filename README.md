@@ -63,6 +63,37 @@ python scripts/match_probe.py --scale 1.64 --debug-out /tmp/match.png
 - `--fps 5`, `--port 8765`, `--no-server`, `--loops N`, dan `--duration S` tersedia untuk pengujian.
 - `capture.backend`, `server.host`, dan parameter `tracking` dapat diatur di `config.json`.
 
+## Live map berbasis koordinat (mode utama)
+
+Mode ini membaca teks koordinat `X,Y,Z` di kiri-bawah HUD (passive OCR) lalu
+memetakannya ke peta region Kuro yang bersih. Dot menempel di posisi asli,
+bukan di screenshot. Tidak ada memory reading, DLL injection, atau input
+automation.
+
+```bash
+# 1. Ambil aset peta + marker Kuro (sekali; masuk assets/ yang git-ignored)
+python scripts/import_kuro_assets.py --region all --workers 12
+python scripts/build_web_regions.py --all-overworld
+
+# 2. Ambil model OCR koordinat 1 MB (sekali; GPL-3.0, tidak di-commit)
+python scripts/fetch_ctc_model.py
+
+# 3. Jalankan tracker; window capture tetap jalan saat pindah workspace
+python scripts/run_coord_tracker.py --backend portal --fps 2
+
+# 4. UI di terminal lain
+cd web && npm install && npm run dev
+```
+
+- Model CTC membaca ~1 ms/frame (jauh lebih ringan dari OCR umum). `--reader rapid`
+  memakai RapidOCR sebagai fallback bila model belum diunduh.
+- `--fps 2` sudah cukup dan ramah PC lemah; gerak dot di UI tetap halus.
+- `--debug` menampilkan teks yang terbaca. Uji offline:
+  `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
+- Region terdeteksi otomatis dari koordinat; `--frame 906` memaksa sub-map
+  (mis. Lahai) saat koordinat lokalnya tumpang tindih dengan overworld.
+- Troubleshooting lengkap: `docs/SETUP.md` bagian **Live map koordinat**.
+
 ## Struktur Project
 ```text
 wuwa-live-map/

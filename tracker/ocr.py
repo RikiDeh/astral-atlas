@@ -101,7 +101,12 @@ class CoordinateReader:
         blank = np.full((50, max(self._tight_px, 64)), 24, dtype=np.uint8)
         self._recognize(cv2.cvtColor(blank, cv2.COLOR_GRAY2BGR))
 
-    def read(self, band_bgr: np.ndarray) -> BandRead:
+    def read(
+        self, band_bgr: np.ndarray, origin: tuple[int, int] = (0, 0)
+    ) -> BandRead:
+        # ``origin`` keeps the reader interface uniform with the CTC reader;
+        # this reader only needs the band itself.
+        del origin
         width = band_bgr.shape[1]
         tight_px = min(self._tight_px, width)
         wide_px = min(self._wide_px, width)
