@@ -97,6 +97,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="World-map image used for matching",
     )
     parser.add_argument("--scale", type=float, default=None, help="Override scale_ratio")
+    parser.add_argument(
+        "--region",
+        default=None,
+        help="Region id to tag on the WebSocket payload (e.g. ingame)",
+    )
     parser.add_argument("--roi", default=None, help="Override ROI x,y,w,h")
     parser.add_argument("--source", choices=("live", "image"), default=None)
     parser.add_argument("--image", type=Path, default=Path("assets/sample_screen.png"))
@@ -193,7 +198,10 @@ async def run(args: argparse.Namespace) -> int:
             capture_failures = 0
             update = tracker.update(minimap)
             if server is not None:
-                await server.publish(update.to_payload())
+                payload = update.to_payload()
+                if args.region:
+                    payload["region"] = args.region
+                await server.publish(payload)
 
             if update.state != last_state or not args.quiet:
                 stamp = time.strftime("%H:%M:%S", time.localtime(update.timestamp))
