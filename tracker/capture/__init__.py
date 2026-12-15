@@ -68,7 +68,8 @@ def create_backend(name: str = "auto", **options: object) -> CaptureBackend:
             "grim": "requires Wayland and the 'grim' package",
             "mss": "install with: pip install mss",
             "bettercam": "requires Windows and 'pip install bettercam'",
-            "portal": "PipeWire/xdg-desktop-portal support is not implemented yet",
+            "portal": "requires a system Python with dbus/GStreamer, "
+            "xdg-desktop-portal, and PipeWire",
         }
         raise CaptureError(
             f"capture backend {resolved!r} is not available on this machine "

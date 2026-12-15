@@ -56,7 +56,7 @@ export function TelemetryPanel({
         </div>
         <div className="meter__track">
           <div className="meter__fill" style={{ width: `${percent}%` }} />
-          <span className="meter__threshold" title="Lock threshold 48%" />
+          <span className="meter__threshold" title="Lock threshold 53%" />
         </div>
       </div>
 

@@ -219,7 +219,7 @@ class ServerConfig:
 class TrackingConfig:
     """CV + stability parameters (Phase 0 evidence: valid scores hover ~0.60+)."""
 
-    confidence_threshold: float = 0.48
+    confidence_threshold: float = 0.53
     lost_lock_after: int = 3
     max_jump_px: float = 400.0
     ema_alpha: float = 0.35

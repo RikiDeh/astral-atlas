@@ -145,7 +145,7 @@ def test_unknown_keys_are_ignored_for_forward_compatibility(tmp_path) -> None:
 
 def test_tracking_defaults_serialize_and_load() -> None:
     config = AppConfig()
-    assert config.tracking.confidence_threshold == 0.48
+    assert config.tracking.confidence_threshold == 0.53
     assert config.tracking.mask_inner_radius == 26
     assert config.tracking.mask_outer_radius == 86
     payload = config.to_dict()

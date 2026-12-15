@@ -10,12 +10,12 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 ## Status
 - **Phase 0 (Data & Feasibility):** selesai pada aset nyata 1920×1080. Masked `TM_CCOEFF_NORMED` (skala `1.640`) menemukan karakter di `(1024, 750)`, skor `0.640`; ORB global search diuji dan ditolak karena estimasi center meleset.
 - **Phase 1 (Foundation):** selesai — config tervalidasi, pipeline tile Leaflet, preprocessing peta untuk CV, test offline.
-- **Phase 2 (Capture & Calibration):** selesai untuk `grim` (Hyprland/wlroots) dan `mss` (X11/Windows); `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
+- **Phase 2 (Capture & Calibration):** selesai untuk `grim` (Hyprland/wlroots), `mss` (X11/Windows), dan `portal` (window capture via PipeWire, opt-in); `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
 - **Phase 3 (CV Engine):** selesai — coarse-to-fine masked template matching, donut mask, bounded local tracking, state machine (`LOCKED`, `SEARCHING`, `PAUSED`, `LOST_LOCK`), jump gate + EMA.
 - **Phase 4 (WebSocket + Web UI):** selesai — bridge `~5 Hz`, runner capture→CV→WS, UI React + Leaflet `CRS.Simple` dengan live pin, status, auto-follow, layer marker, filter kategori, dan log collected di `localStorage`.
 - **Phase 5 (Live Tuning):** berikutnya — uji langsung di game, validasi teleport/area gua, frame-diff skip, profiling CPU, serta pengujian Windows/X11.
 
-**Baseline terukur (1 frame):** global `31.8 ms`, lokal `25.5 ms`, confidence `0.640`, threshold lock `0.480`.
+**Baseline terukur (1 frame):** global `31.8 ms`, lokal `25.5 ms`, confidence `0.640`, threshold lock `0.530`.
 
 ## Quick Start
 ```bash
@@ -31,6 +31,9 @@ python scripts/generate_tiles.py ~/maps/jinzhou.png -o web/public/tiles --clean
 
 # 3. Jalankan tracker (capture pasif -> CV -> WebSocket)
 python scripts/run_tracker.py --map ~/maps/jinzhou.png
+
+# Opsional: tangkap window game saja (tetap jalan saat pindah workspace)
+python scripts/run_tracker.py --backend portal --map ~/maps/jinzhou.png
 
 # 4. Buka UI di terminal lain
 cd web
@@ -49,6 +52,11 @@ python scripts/run_tracker.py --source image --image assets/sample_screen.png \
 # Probe matcher + debug overlay
 python scripts/match_probe.py --scale 1.64 --debug-out /tmp/match.png
 ```
+
+### Opsi capture
+- `--backend portal` menangkap window game via xdg-desktop-portal + PipeWire. Dialog Share muncul saat pertama kali; pilih window Wuthering Waves dan centang **Remember this choice** agar run berikutnya tidak bertanya lagi. Butuh system Python dengan `dbus`/PyGObject dan GStreamer `pipewiresrc`.
+- `--output NAMA_MONITOR` memilih monitor untuk backend `grim`.
+- `capture.backend` di `config.json` bisa diisi `grim`, `portal`, `mss`, `bettercam`, atau `auto`.
 
 ### Opsi server
 - `--host 0.0.0.0` membuka WebSocket ke LAN; lakukan hanya di jaringan tepercaya (bridge tidak punya autentikasi).

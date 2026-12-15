@@ -175,16 +175,54 @@ python scripts/capture_test.py --full --frames 3
 python scripts/capture_test.py --frames 5 --save assets/capture/last_frame.png
 ```
 
-Contoh hasil di mesin dev (Hyprland, `grim`, ROI 260×260):
+Contoh hasil di mesin dev (Hyprland, `grim`, ROI 200×200):
 
 ```text
 backend: grim | screen: 1920x1080
-using calibrated ROI x=1590 y=40 w=260 h=260
-  frame  1/10: 260x260 in 13.8 ms
+using calibrated ROI x=32 y=23 w=200 h=200
+  frame  1/10: 200x200 in 13.8 ms
 summary: avg 16.8 ms | grab-only 59.6 FPS
 ```
 
 Jika muncul error `calibration was made for 2560x1440...`, jalankan ulang `calibrate_roi.py` pada resolusi sekarang.
+
+### Window capture via portal (opsional)
+
+Backend `grim` menangkap monitor yang sedang tampil. Kalau kamu ingin tracker
+tetap membaca window game saat pindah workspace, gunakan backend `portal`
+(xdg-desktop-portal + PipeWire):
+
+```bash
+python scripts/run_tracker.py --backend portal --map ~/maps/jinzhou.png
+```
+
+Saat pertama kali dijalankan, dialog share akan muncul. Pilih window
+**Wuthering Waves**, centang **"Remember this choice for future shares"**, lalu
+klik Share. Portal lalu mengirim `restore_token` yang disimpan di
+`~/.config/wuwa-live-map/portal.json`, sehingga run berikutnya langsung memakai
+window itu tanpa dialog. Kalau kotak itu tidak dicentang (atau portal tidak
+mendukung token), dialog akan muncul lagi setiap run. Hapus file token untuk
+memilih ulang window. Backend ini membutuhkan:
+
+- `xdg-desktop-portal` + implementasi desktop (mis. `xdg-desktop-portal-hyprland`);
+- PipeWire dan GStreamer `pipewiresrc`;
+- system Python dengan `dbus` dan PyGObject/GStreamer (bukan venv proyek).
+
+Cek prasyarat:
+
+```bash
+python3 -c "import dbus, gi; gi.require_version('Gst','1.0'); from gi.repository import Gst; print('portal ok')"
+```
+
+Catatan penting:
+
+- ROI dan kalibrasi diartikan **relatif terhadap window game** yang ditangkap.
+  Untuk fullscreen/borderless 1920×1080 hasilnya sama dengan kalibrasi layar.
+- Portal memilih window lewat dialog; tidak ada pemilihan berdasarkan judul.
+- Game yang kehilangan fokus bisa berhenti mengirim frame baru. Tracker akan
+  mempertahankan posisi terakhir (tidak membuat pin acak).
+- Di Windows, konsepnya sama tetapi backend-nya berbeda
+  (`Windows.Graphics.Capture`), belum diimplementasikan di repo ini.
 
 ---
 
@@ -244,13 +282,13 @@ Pipeline ini sama dengan yang dipakai matcher untuk minimap (PRD FR-3a): graysca
 3. Resize template dengan `scale_ratio` tetap (`1.640` pada baseline 1080p) dan resize mask dengan `INTER_NEAREST`.
 4. **Global search:** peta + template diperkecil 0.5×, dicocokkan dengan `cv2.matchTemplate(..., cv2.TM_CCOEFF_NORMED, mask=...)`, lalu di-refine pada resolusi penuh di jendela kecil.
 5. **Local tracking:** pencarian pada radius `local_search_radius` (default `180`) di sekitar posisi terakhir.
-6. Filter stabilitas: threshold `0.48`, `lost_lock_after=3`, jump gate `400 px`, EMA `0.35`.
+6. Filter stabilitas: threshold `0.53`, `lost_lock_after=3`, jump gate `400 px`, EMA `0.35`.
 
 Parameter ada di `config.json`:
 
 ```json
 "tracking": {
-  "confidence_threshold": 0.48,
+  "confidence_threshold": 0.53,
   "lost_lock_after": 3,
   "max_jump_px": 400.0,
   "ema_alpha": 0.35,
@@ -259,6 +297,11 @@ Parameter ada di `config.json`:
   "mask_outer_radius": 86
 }
 ```
+
+> **Kenapa 0.53?** Uji live menemukan menu **Terminal** menghasilkan false match
+> `0.489` pada aset uji, sementara frame dunia nyata stabil di `0.63–0.66`.
+> Threshold `0.48` membuat menu ikut ter-`LOCKED`; `0.53` menolaknya tanpa
+> memotong frame transisi yang masih sekitar `0.55`.
 
 ### Probe matcher
 
@@ -280,12 +323,12 @@ Output yang diharapkan pada aset Phase 0:
 scale       : 1.6400
 center      : x=1024.00 y=750.00
 confidence  : 0.6398 (global)
-threshold   : 0.48
+threshold   : 0.53
 lock        : OK
 timing      : map init 2.3 ms, match 31.8 ms
 ```
 
-Jika confidence jauh di bawah `0.48`, periksa skala, ROI, dan apakah gambar peta yang dipakai sama dengan saat kalibrasi.
+Jika confidence jauh di bawah `0.53`, periksa skala, ROI, dan apakah gambar peta yang dipakai sama dengan saat kalibrasi.
 
 ---
 
@@ -385,11 +428,13 @@ Test tidak membutuhkan sesi grafis.
 | Gejala | Penyebab / solusi |
 | :--- | :--- |
 | `grim failed: -o and -g are mutually exclusive` | Sudah ditangani: region memakai `-g`, full screen memakai `-o`. |
-| `mss` menghasilkan layar hitam | Sesi Wayland. Gunakan `grim` (wlroots) atau tunggu dukungan portal. |
+| `mss` menghasilkan layar hitam | Sesi Wayland. Gunakan `grim` (wlroots) atau backend `portal`. |
 | `OpenCV GUI is unavailable` | Tidak ada `DISPLAY`/`WAYLAND_DISPLAY`, atau OpenCV tanpa GUI. Pakai `--roi`, `--image`, atau argumen titik CLI. |
 | `calibration was made for ...` | Resolusi layar berubah. Jalankan ulang kalibrasi. |
 | `scale_ratio is not set` | Jalankan `calibrate_scale.py`, `calibrate_roi.py --scale-ratio`, atau isi manual di `config.json`. |
-| `backend 'portal' is not available` | GNOME/KDE Wayland belum didukung. Gunakan sesi X11 atau compositor wlroots. |
+| `backend 'portal' is not available` | Pastikan xdg-desktop-portal + PipeWire + GStreamer `pipewiresrc` terpasang, dan system Python bisa `import dbus, gi`. Lihat bagian 5. |
+| Dialog portal tidak muncul / window game tidak ada | Pindah ke workspace game sekali saat memilih, atau jalankan ulang tracker. Portal memilih window aktif melalui dialog. |
+| Pin diam saat game di workspace lain | Game berhenti merender saat tidak fokus. Kembali ke window game; tracker akan resume dari frame baru. |
 | Capture monitor salah di multi-monitor | Berikan `--output NAMA_MONITOR` saat kalibrasi/capture (Hyprland). |
 | `config file is not valid JSON` | Perbaiki/hapus `config.json`, lalu kalibrasi ulang. |
 | UI menampilkan "Chart tiles missing" | Jalankan `python scripts/generate_tiles.py <map.png> -o web/public/tiles --clean`, lalu reload. |
@@ -398,7 +443,7 @@ Test tidak membutuhkan sesi grafis.
 | Confidence sering `PAUSED` | Skala/ROI salah, peta beda region, atau area gua/domain tanpa referensi. Cek `match_probe.py`. |
 | Posisi meloncat lalu `LOST_LOCK` | Jump gate bekerja. Jika sering terjadi, periksa tekstur peta dan threshold; global search akan melakukan re-lock. |
 
-Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang dipilih. Backend `grim` menambahkan offset monitor ke koordinat `-g`; backend lain memakai monitor primer.
+Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang dipilih. Backend `grim` menambahkan offset monitor ke koordinat `-g`; backend portal memakai window game yang dipilih, bukan monitor.
 
 ---
 
@@ -406,5 +451,6 @@ Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang di
 
 - **Phase 5:** uji live di game (bergerak, teleport, menu, cutscene, gua), ukur lock rate/false-lock, dan tuning threshold pada rekaman nyata.
 - Tambahkan **frame-diff skip** untuk mengurangi beban saat karakter diam.
-- Profil CPU/RAM di 1080p dan 1440p; validasi backend Windows (`bettercam`) dan X11 (`mss`).
+- Profil CPU/RAM di 1080p dan 1440p; validasi backend Windows (`bettercam`/WGC) dan X11 (`mss`).
+- Uji window capture saat game minimized/kehilangan fokus dan tambahkan indikator frame stale bila perlu.
 - Opsional: overlay always-on-top, adapter data marker komunitas, dan dukungan multi-bahasa.

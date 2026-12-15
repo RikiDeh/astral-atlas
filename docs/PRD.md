@@ -58,7 +58,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 **Prinsip: mesin dev hanya referensi pengujian, bukan batasan produk.** Aplikasi ditujukan untuk pengguna umum di Windows dan Linux. Konsekuensinya:
 - Tidak ada path, compositor, atau resolusi yang di-hardcode. Semua bergantung pada config dan kalibrasi.
 - Setiap backend capture berada di balik antarmuka yang sama, dan dipilih otomatis (dengan opsi override) berdasarkan OS/session.
-- Karena mesin dev memakai Hyprland, backend **wlroots (`grim`)** dikerjakan dan diuji lebih dulu di Phase 2. Backend lain tetap dibangun dengan antarmuka yang sama dan diuji belakangan.
+- Karena mesin dev memakai Hyprland, backend **wlroots (`grim`)** dikerjakan dan diuji lebih dulu di Phase 2. Backend **portal (PipeWire window capture)** juga sudah diimplementasikan dan diuji untuk Hyprland, sehingga tracker tetap membaca window game saat pengguna pindah workspace. Backend lain memakai antarmuka yang sama dan diuji belakangan.
 
 **Matriks dukungan (target rilis MVP):**
 
@@ -78,8 +78,8 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 ### 5.1. Passive Screen Capture & Kalibrasi (`tracker/capture/`)
 - **FR-1:** Mengambil gambar area ROI minimap secara pasif di:
   - Linux X11 (`mss` / `fastgrab`)
-  - Linux Wayland wlroots (`grim` pipe memori) dan GNOME/KDE (`PipeWire` / `xdg-desktop-portal`)
-  - Windows (`bettercam` DXGI dengan fallback `mss`)
+  - Linux Wayland wlroots (`grim` pipe memori); opsi **window capture** via PipeWire / `xdg-desktop-portal` (Hyprland sudah diuji)
+  - Windows (`bettercam` DXGI dengan fallback `mss`; window capture WGC direncanakan)
 - **FR-2:** Tool kalibrasi satu kali (`calibrate_roi.py`) untuk menentukan posisi dan ukuran minimap. Hasil disimpan sebagai rasio relatif terhadap resolusi layar.
 - **FR-2a (Binding kalibrasi):** Hasil kalibrasi (ROI, `scale_ratio`) disimpan **bersama resolusi layar dan ukuran ROI saat kalibrasi**. Jika resolusi atau ukuran ROI berubah saat runtime, tracker menolak jalan dan meminta kalibrasi ulang (tidak diam-diam memakai skala yang salah).
 
@@ -143,10 +143,10 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 - **Phase 0 (Data Collection & Feasibility):** ✅ selesai. Aset nyata 1920×1080, ROI `(32,23,200,200)`, skala `1.640`; masked template matching lolos gate (skor `0.640`), ORB ditolak.
 - **Phase 1 (Foundation):** ✅ selesai. Struktur repo, asset pipeline lokal, `generate_tiles.py`, test peta referensi.
-- **Phase 2 (Capture & Calibration):** ✅ selesai untuk `grim` + `mss`; `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
+- **Phase 2 (Capture & Calibration):** ✅ selesai untuk `grim` + `mss` + portal window capture (Hyprland/PipeWire); `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
 - **Phase 3 (CV Engine & Offline Tests):** ✅ selesai. Matcher dua tahap, donut mask, state machine, 66 test, regression aset nyata.
 - **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge `~5 Hz`, runner capture→CV→WS, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
-- **Phase 5 (Live Tuning & Polish):** berikutnya. Uji langsung di game, validasi multi-frame/teleport, frame-diff skip, tuning threshold, profil CPU, uji Windows/X11.
+- **Phase 5 (Live Tuning & Polish):** berikutnya. Uji langsung di game, validasi multi-frame/teleport, frame-diff skip, indikator frame stale untuk window capture, tuning threshold, profil CPU, uji Windows/X11.
 - **Post-MVP:** *Always-on-Top* overlay (Tauri/Electron), deteksi layer gua/underground, quick-mark hotkey, auto-update aset tiap patch, dukungan multi-resolusi/ultrawide, minimap rotasi.
 
 ---
@@ -179,7 +179,8 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | Gaya visual minimap berbeda dari peta dunia sehingga matching gagal | Tinggi | Phase 0 gate: masked template matching lolos (skor 0.640); ORB ditolak berbasis bukti |
 | Skala salah atau berubah (resolusi/HUD scale) | Tinggi | Binding kalibrasi ke resolusi; wajib kalibrasi ulang; fallback 2 titik |
 | Update game mengubah tampilan minimap atau peta | Sedang | Dataset regression; script regenerasi aset; kalibrasi ulang |
-| Capture Wayland butuh izin portal atau berbeda per compositor | Sedang | Mulai dari wlroots (`grim`); abstraksi backend; dokumentasi per compositor |
+| Capture Wayland butuh izin portal atau berbeda per compositor | Sedang | `grim` default; backend portal window capture opsional (Hyprland diuji); abstraksi backend |
+| Game berhenti render saat tidak fokus (window capture) | Sedang | Pertahankan posisi terakhir; arahkan pengguna kembali ke window game; deteksi frame stale di Phase 5 |
 | Area berulang/tekstur mirip menyebabkan false-lock | Sedang | Distance gating; confidence threshold; metrik false-lock di test |
 | Lisensi data komunitas tidak jelas | Sedang | Cek lisensi; adapter tanpa menyalin data ke repo |
 | Aset peta tidak tersedia/berkualitas rendah | Sedang | Phase 0 memverifikasi sumber peta sebelum investasi lanjut |

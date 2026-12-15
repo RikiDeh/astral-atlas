@@ -50,8 +50,14 @@ class ImageSource:
 
 
 class LiveSource:
-    def __init__(self, config: AppConfig, roi_override: Region | None, output: str | None) -> None:
-        backend_name = config.capture.backend
+    def __init__(
+        self,
+        config: AppConfig,
+        roi_override: Region | None,
+        output: str | None,
+        backend_override: str | None = None,
+    ) -> None:
+        backend_name = backend_override or config.capture.backend
         options: dict[str, object] = {}
         if output:
             options["output"] = output
@@ -95,6 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source", choices=("live", "image"), default=None)
     parser.add_argument("--image", type=Path, default=Path("assets/sample_screen.png"))
     parser.add_argument("--output", default=None, help="Monitor output for grim")
+    parser.add_argument(
+        "--backend",
+        default=None,
+        help="Capture backend override: auto, grim, mss, bettercam, portal",
+    )
     parser.add_argument("--host", default=None, help="WebSocket bind host")
     parser.add_argument("--port", type=int, default=None, help="WebSocket port")
     parser.add_argument("--fps", type=float, default=5.0)
@@ -114,7 +125,7 @@ def make_source(args: argparse.Namespace, config: AppConfig):
                 raise ConfigError("--roi is required for image sources without calibration")
             roi_override = config.calibration.roi_px
         return ImageSource(args.image, roi_override)
-    return LiveSource(config, roi_override, args.output)
+    return LiveSource(config, roi_override, args.output, args.backend)
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -160,10 +171,26 @@ async def run(args: argparse.Namespace) -> int:
 
     last_state: TrackState | None = None
     loops = 0
+    capture_failures = 0
     try:
         while True:
             started = time.monotonic()
-            minimap = source.grab()
+            try:
+                minimap = source.grab()
+            except CaptureError as exc:
+                # Portal sessions can hiccup for a frame or two; only give up
+                # after repeated failures so one timeout does not end the run.
+                capture_failures += 1
+                print(
+                    f"capture error ({capture_failures}/3): {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if capture_failures >= 3:
+                    return 1
+                await asyncio.sleep(period)
+                continue
+            capture_failures = 0
             update = tracker.update(minimap)
             if server is not None:
                 await server.publish(update.to_payload())

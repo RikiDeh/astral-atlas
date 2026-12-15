@@ -51,7 +51,7 @@ class FakeMatcher:
 
 def config(**overrides) -> TrackingConfig:
     values = {
-        "confidence_threshold": 0.48,
+        "confidence_threshold": 0.53,
         "lost_lock_after": 2,
         "max_jump_px": 300,
         "ema_alpha": 0.5,
