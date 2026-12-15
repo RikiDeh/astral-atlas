@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapCanvas, type MapFocus } from "./components/MapCanvas";
 import { MarkerPanel, type CategoryInfo } from "./components/MarkerPanel";
 import { TelemetryPanel } from "./components/TelemetryPanel";
@@ -15,9 +15,49 @@ import {
   type ManifestLoad,
   type MarkersLoad,
 } from "./lib/mapData";
-import type { MapRegion, TrackState } from "./lib/types";
+import type {
+  MapRegion,
+  TrackState,
+  TrackerPayload,
+} from "./lib/types";
 
 const WS_STORAGE_KEY = "wuwa.wsUrl";
+const MAP_STORAGE_KEY = "wuwa.activeMap";
+
+/** Place a tracker payload on a display map using its member-region offsets. */
+function matchOnMap(
+  region: MapRegion,
+  payload: TrackerPayload | null,
+): { x: number; y: number } | null {
+  if (!payload) return null;
+  const matches = payload.matches ?? [];
+  for (const member of region.members) {
+    const match = matches.find((item) => item.region === member.region);
+    if (match) {
+      return { x: match.x + member.offsetX, y: match.y + member.offsetY };
+    }
+    // Backward compatibility with a tracker that does not publish matches yet.
+    if (
+      payload.region === member.region &&
+      payload.x !== null &&
+      payload.y !== null
+    ) {
+      return {
+        x: payload.x + member.offsetX,
+        y: payload.y + member.offsetY,
+      };
+    }
+  }
+  return null;
+}
+
+function storedMapId(): string | null {
+  try {
+    return window.localStorage.getItem(MAP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function resolveWsUrl(): string {
   if (typeof window === "undefined") return defaultWsUrl();
@@ -50,7 +90,10 @@ function BootScreen() {
 
 export default function App() {
   const [manifestLoad, setManifestLoad] = useState<ManifestLoad | null>(null);
-  const [markersLoad, setMarkersLoad] = useState<MarkersLoad | null>(null);
+  const [markersLoad, setMarkersLoad] = useState<{
+    regionId: string | null;
+    load: MarkersLoad;
+  } | null>(null);
   const [regions, setRegions] = useState<MapRegion[]>([]);
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
   const [tileWarning, setTileWarning] = useState(false);
@@ -73,15 +116,36 @@ export default function App() {
       if (cancelled) return;
       if (result.available) {
         setRegions(result.regions);
+        const byId = new Map(result.regions.map((item) => [item.region, item]));
+        const byMember = new Map<string, string>();
+        for (const item of result.regions) {
+          for (const member of item.members) {
+            if (!byMember.has(member.region)) {
+              byMember.set(member.region, item.region);
+            }
+          }
+        }
         const fromUrl =
           typeof window !== "undefined"
             ? new URLSearchParams(window.location.search).get("region")
             : null;
-        const initial =
-          result.regions.find((item) => item.region === fromUrl)?.region ??
-          result.regions.find((item) => item.region === "jinzhou")?.region ??
-          result.regions[0].region;
-        setActiveRegionId(initial);
+        let initial: string | undefined;
+        for (const candidate of [fromUrl, storedMapId()]) {
+          if (!candidate) continue;
+          if (byId.has(candidate)) {
+            initial = candidate;
+            break;
+          }
+          // Old links / saved ids like "jinzhou" resolve to their big map.
+          const alias = byMember.get(candidate);
+          if (alias) {
+            initial = alias;
+            break;
+          }
+        }
+        setActiveRegionId(
+          initial ?? byId.get("huanglong")?.region ?? result.regions[0].region,
+        );
         return;
       }
       // Legacy single-map fallback (no regions.json).
@@ -91,7 +155,7 @@ export default function App() {
         if (!load.available) setTileWarning(true);
       });
       void loadMarkers().then((load) => {
-        if (!cancelled) setMarkersLoad(load);
+        if (!cancelled) setMarkersLoad({ regionId: null, load });
       });
     });
     return () => {
@@ -104,20 +168,8 @@ export default function App() {
     const region = regions.find((item) => item.region === activeRegionId);
     if (!region) return;
     let cancelled = false;
-    setManifestLoad({
-      available: true,
-      manifest: {
-        width: region.width,
-        height: region.height,
-        tileSize: 256,
-        minZoom: 0,
-        maxZoom: region.maxZoom,
-        tileCount: region.tileCount,
-      },
-    });
-    setMarkersLoad(null);
     void loadRegionMarkers(region.markersPath).then((load) => {
-      if (!cancelled) setMarkersLoad(load);
+      if (!cancelled) setMarkersLoad({ regionId: region.region, load });
     });
     return () => {
       cancelled = true;
@@ -133,6 +185,15 @@ export default function App() {
   }, [wsUrl]);
 
   useEffect(() => {
+    if (activeRegionId === null) return;
+    try {
+      window.localStorage.setItem(MAP_STORAGE_KEY, activeRegionId);
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [activeRegionId]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSelectedId(null);
@@ -143,7 +204,18 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const markers = markersLoad?.markers ?? [];
+  const activeRegion =
+    regions.find((item) => item.region === activeRegionId) ?? null;
+  // Ignore the previous map's marker index for the frame before the new one
+  // arrives; otherwise combined-map switches briefly show misplaced markers.
+  const activeMarkersLoad =
+    markersLoad !== null &&
+    (activeRegion !== null
+      ? markersLoad.regionId === activeRegion.region
+      : markersLoad.regionId === null)
+      ? markersLoad.load
+      : null;
+  const markers = activeMarkersLoad?.markers ?? [];
   const selected = useMemo(
     () => markers.find((marker) => marker.id === selectedId) ?? null,
     [markers, selectedId],
@@ -177,21 +249,51 @@ export default function App() {
 
   const state: TrackState =
     status === "open" ? payload?.state ?? "SEARCHING" : "DISCONNECTED";
-  const position =
-    payload !== null && payload.x !== null && payload.y !== null
-      ? { x: payload.x, y: payload.y }
-      : null;
   const confidence = payload?.confidence ?? 0;
 
-  // Auto-follow the region the tracker reports (only while following live).
-  const serverRegion = payload?.region ?? null;
+  // Map every source region (e.g. jinzhou) to the display map that owns it
+  // (huanglong), so auto-switch follows big maps instead of loose provinces.
+  const mapForSource = useMemo(() => {
+    const lookup = new Map<string, string>();
+    for (const item of regions) {
+      lookup.set(item.region, item.region);
+      for (const member of item.members) {
+        if (!lookup.has(member.region)) lookup.set(member.region, item.region);
+      }
+    }
+    return lookup;
+  }, [regions]);
+
+  // Auto-switch only when the set of matching regions changes (or follow is
+  // re-enabled), not on every coordinate tick. That way browsing another map
+  // while live stays put until the player actually enters a new region, and a
+  // manually selected layered map (e.g. Lahai Roi) keeps the dot whenever its
+  // bounds contain the coordinate even though the overworld overlaps it.
+  const lastMatchKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!follow || !serverRegion) return;
-    if (!regions.some((item) => item.region === serverRegion)) return;
-    setActiveRegionId((current) =>
-      current === serverRegion ? current : serverRegion,
-    );
-  }, [follow, serverRegion, regions]);
+    if (!follow || payload === null) {
+      lastMatchKeyRef.current = null;
+      return;
+    }
+    const matches = payload.matches ?? [];
+    const sourceRegions =
+      matches.length > 0
+        ? matches.map((item) => item.region)
+        : payload.region
+          ? [payload.region]
+          : [];
+    const key = [...sourceRegions].sort().join("|");
+    if (lastMatchKeyRef.current === key) return;
+    lastMatchKeyRef.current = key;
+    const current = activeRegionId
+      ? regions.find((item) => item.region === activeRegionId)
+      : undefined;
+    if (current && matchOnMap(current, payload) !== null) return;
+    const source = payload.region ?? matches[0]?.region ?? null;
+    if (!source) return;
+    const target = mapForSource.get(source);
+    if (target && target !== activeRegionId) setActiveRegionId(target);
+  }, [follow, payload, regions, activeRegionId, mapForSource]);
 
   const toggleCategory = useCallback((name: string) => {
     setHiddenCategories((previous) => {
@@ -219,20 +321,43 @@ export default function App() {
     setSelectedId(id);
   }, []);
 
-  if (manifestLoad === null) return <BootScreen />;
+  // Derive the active manifest synchronously from the selected region so a map
+  // switch never mounts the new tile URL with the previous region's bounds
+  // (that race requested phantom edge tiles and lit the missing-pyramid toast).
+  const manifest =
+    activeRegion !== null
+      ? {
+          width: activeRegion.width,
+          height: activeRegion.height,
+          tileSize: 256,
+          minZoom: 0,
+          maxZoom: activeRegion.maxZoom,
+          tileCount: activeRegion.tileCount,
+        }
+      : manifestLoad?.manifest ?? null;
+  if (manifest === null) return <BootScreen />;
+  const manifestAvailable =
+    activeRegion !== null || (manifestLoad?.available ?? false);
 
-  const { manifest } = manifestLoad;
-  const activeRegion =
-    regions.find((item) => item.region === activeRegionId) ?? null;
+  // Plot the dot in the active map's pixel space; null when the fix belongs
+  // to another chart (overlapping sub-map coordinates stay visible here).
+  const position =
+    activeRegion !== null
+      ? matchOnMap(activeRegion, payload)
+      : payload !== null && payload.x !== null && payload.y !== null
+        ? { x: payload.x, y: payload.y }
+        : null;
   const tilesPath = activeRegion?.tilesPath ?? "/tiles/{z}/{x}/{y}.png";
   const sourceLabel =
-    markersLoad === null
+    activeMarkersLoad === null
       ? "Loading index…"
-      : markersLoad.source === "none"
+      : activeMarkersLoad.source === "none"
         ? "No marker file"
-        : markersLoad.source;
-  const mapLabel = manifestLoad.available
-    ? `${activeRegion?.region ?? "Local chart"} · ${manifest.width}×${manifest.height}`
+        : activeMarkersLoad.source;
+  const mapLabel = manifestAvailable
+    ? `${activeRegion?.label ?? activeRegion?.region ?? "Local chart"} · ${
+        manifest.width
+      }×${manifest.height}`
     : "Chart unavailable";
 
   return (
@@ -268,6 +393,7 @@ export default function App() {
           selectedId={selectedId}
           onSelectMarker={onSelectMarker}
           onManualPan={() => setFollow(false)}
+          onEnableFollow={() => setFollow(true)}
           onTileError={() => setTileWarning(true)}
         />
 
@@ -297,7 +423,7 @@ export default function App() {
                   <span className="legend__diamond" aria-hidden="true" />
                   Charted mark
                 </dt>
-                <dd>Logged landmarks</dd>
+                <dd>Found landmarks</dd>
               </div>
             </dl>
             <p className="legend__note">
@@ -334,7 +460,7 @@ export default function App() {
               <p className="micro-label">Chart tiles missing</p>
               <p>
                 Generate the local tile pyramid, then reload:{" "}
-                <code>python scripts/generate_tiles.py &lt;map.png&gt;</code>
+                <code>python scripts/build_web_regions.py --all</code>
               </p>
             </div>
             <button type="button" onClick={() => setWarningDismissed(true)}>
@@ -351,10 +477,10 @@ export default function App() {
 
       <footer className="footerstrip">
         <span className="footerstrip__hint">
-          Drag to pan · Scroll to zoom · Click a mark to inspect
+          Drag to pan · Scroll to zoom · Click a marker to inspect
         </span>
         <span className="footerstrip__mid">
-          {manifestLoad.available
+          {manifestAvailable
             ? `Zoom 0–${manifest.maxZoom} · ${manifest.tileCount} tiles`
             : "Fallback view · tiles offline"}
         </span>

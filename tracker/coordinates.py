@@ -83,6 +83,7 @@ class RegionFix:
     x: float  # map pixel (0..width)
     y: float  # map pixel (0..height, y down)
     world: WorldCoordinate
+    frame: int = 0
 
 
 _NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
@@ -171,22 +172,27 @@ def resolve_overworld_fix(
     for meta in regions:
         px, py = _project(coord, meta)
         if _contains(meta, px, py):
-            return RegionFix(region=meta.region, x=px, y=py, world=coord)
+            return RegionFix(
+                region=meta.region, x=px, y=py, world=coord, frame=meta.frame
+            )
     return None
 
 
-def resolve_fix(
+def resolve_matches(
     coord: WorldCoordinate,
     regions: list[RegionMeta],
     *,
     frame: int | None = None,
-) -> RegionFix | None:
-    """Resolve a coordinate across overworld and sub-map regions.
+) -> list[RegionFix]:
+    """Return every region whose bounds contain the coordinate.
 
-    The OCR only exposes X/Y/Z (no scene id), so we try every region and prefer
-    an overworld (frame 8) match. Pass ``frame`` (the region manifest's scene,
-    e.g. 906 for Lahai) to pin a sub-map when its local coordinates overlap the
-    overworld range.
+    The HUD only exposes X/Y/Z, so sub-map coordinates can overlap the
+    overworld bounds (Lahai frame 906 overlaps Frostlands Surface frame 8, for
+    example) and sub-maps can overlap each other. Overworld matches come first
+    to keep the primary fix deterministic, but all matches are returned so a
+    caller/UI can place the dot on the map the player is actually viewing.
+    Pass ``frame`` (the region manifest's scene, e.g. 906 for Lahai) to pin
+    one scene.
     """
     if frame is not None:
         regions = [meta for meta in regions if meta.frame == frame]
@@ -195,13 +201,26 @@ def resolve_fix(
     for meta in regions:
         px, py = _project(coord, meta)
         if _contains(meta, px, py):
-            fix = RegionFix(region=meta.region, x=px, y=py, world=coord)
+            fix = RegionFix(
+                region=meta.region, x=px, y=py, world=coord, frame=meta.frame
+            )
             (overworld if meta.frame == OVERWORLD_FRAME else submap).append(fix)
-    if overworld:
-        return overworld[0]
-    if submap:
-        return submap[0]
-    return None
+    return overworld + submap
+
+
+def resolve_fix(
+    coord: WorldCoordinate,
+    regions: list[RegionMeta],
+    *,
+    frame: int | None = None,
+) -> RegionFix | None:
+    """Resolve a coordinate to a single primary region.
+
+    Overworld matches are preferred unless ``frame`` pins a sub-map. Use
+    :func:`resolve_matches` when the caller needs every overlapping candidate.
+    """
+    matches = resolve_matches(coord, regions, frame=frame)
+    return matches[0] if matches else None
 
 
 def resolve_text(text: str, maps_dir: str | Path) -> RegionFix | None:

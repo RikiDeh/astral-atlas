@@ -59,6 +59,7 @@ interface MapCanvasProps {
   selectedId: string | null;
   onSelectMarker: (id: string | null) => void;
   onManualPan: () => void;
+  onEnableFollow: () => void;
   onTileError: () => void;
 }
 
@@ -68,13 +69,12 @@ function liveIcon(state: TrackState): L.DivIcon {
     className: "live-marker-shell",
     html: `
       <div class="live-pin live-pin--${modifier}">
-        <span class="live-pin__halo"></span>
-        <span class="live-pin__ring"></span>
-        <span class="live-pin__core"></span>
-        <span class="live-pin__arrow"></span>
+        <span class="live-pin__pulse"></span>
+        <span class="live-pin__reticle"></span>
+        <span class="live-pin__bead"></span>
       </div>`,
-    iconSize: [80, 80],
-    iconAnchor: [40, 40],
+    iconSize: [64, 64],
+    iconAnchor: [32, 32],
   });
 }
 
@@ -92,6 +92,7 @@ export function MapCanvas({
   selectedId,
   onSelectMarker,
   onManualPan,
+  onEnableFollow,
   onTileError,
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -107,11 +108,13 @@ export function MapCanvas({
   const animationRef = useRef<number | null>(null);
   const hasFollowedRef = useRef(false);
   const onManualPanRef = useRef(onManualPan);
+  const onEnableFollowRef = useRef(onEnableFollow);
   const onSelectRef = useRef(onSelectMarker);
   const onTileErrorRef = useRef(onTileError);
   const markerRefsRef = useRef<Map<string, SpriteCircleMarker>>(new Map());
   const markerCategoryRef = useRef<Map<string, string>>(new Map());
   const rendererRef = useRef<L.Canvas | null>(null);
+  const compactMarkersRef = useRef(false);
   const [mapVersion, setMapVersion] = useState(0);
 
   // Latest-value refs let the per-marker style updates avoid rebuilding 8k+
@@ -127,23 +130,25 @@ export function MapCanvas({
     const sprites: SpriteSet = getCategorySprites(category, () => {
       for (const item of markerRefsRef.current.values()) item.redraw();
     });
+    const compact = compactMarkersRef.current;
     if (selectedRef.current === id) {
       marker.setRadius(14);
       marker.setSprite(sprites.selected, 28);
     } else if (collectedRef.current.has(id)) {
-      marker.setRadius(9);
-      marker.setSprite(sprites.collected, 18);
+      marker.setRadius(compact ? 6 : 9);
+      marker.setSprite(sprites.collected, compact ? 12 : 18);
     } else {
-      marker.setRadius(12);
-      marker.setSprite(sprites.normal, 24);
+      marker.setRadius(compact ? 8 : 12);
+      marker.setSprite(sprites.normal, compact ? 16 : 24);
     }
   }, []);
 
   useEffect(() => {
     onManualPanRef.current = onManualPan;
+    onEnableFollowRef.current = onEnableFollow;
     onSelectRef.current = onSelectMarker;
     onTileErrorRef.current = onTileError;
-  }, [onManualPan, onSelectMarker, onTileError]);
+  }, [onManualPan, onEnableFollow, onSelectMarker, onTileError]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -173,6 +178,7 @@ export function MapCanvas({
       [0, width],
     ]);
 
+    let disposed = false;
     let tileErrors = 0;
     const tiles = L.tileLayer(tilesPath, {
       tileSize: 256,
@@ -185,7 +191,30 @@ export function MapCanvas({
       keepBuffer: 3,
       updateWhenIdle: false,
     });
+    // The pyramid only contains tiles that overlap the image rectangle. At
+    // low zoom the grid is fractional (e.g. 19456px / 8192px = 2.375 tiles), so
+    // Leaflet's generic bounds overlap check still asks for a phantom edge
+    // row/column that was never generated. Reject those before a request is
+    // made instead of treating the resulting error as a missing pyramid.
+    type TileGrid = L.GridLayer & { _isValidTile?: (coords: L.Coords) => boolean };
+    const grid = tiles as TileGrid;
+    const baseIsValidTile = grid._isValidTile?.bind(tiles);
+    grid._isValidTile = (coords: L.Coords) => {
+      if (baseIsValidTile && !baseIsValidTile(coords)) return false;
+      if (coords.z < 0) return false;
+      const scale = 2 ** (maxZoom - coords.z);
+      const maxTileX = Math.ceil(width / (256 * scale)) - 1;
+      const maxTileY = Math.ceil(height / (256 * scale)) - 1;
+      return (
+        coords.x >= 0 &&
+        coords.y >= 0 &&
+        coords.x <= maxTileX &&
+        coords.y <= maxTileY
+      );
+    };
     tiles.on("tileerror", () => {
+      // Tiles aborted while swapping maps are not a missing-pyramid signal.
+      if (disposed) return;
       tileErrors += 1;
       if (tileErrors === 3) onTileErrorRef.current();
     });
@@ -243,6 +272,7 @@ export function MapCanvas({
     setMapVersion((version) => version + 1);
 
     return () => {
+      disposed = true;
       observer.disconnect();
       if (animationRef.current !== null) {
         cancelAnimationFrame(animationRef.current);
@@ -368,7 +398,12 @@ export function MapCanvas({
 
     const zoom = map.getZoom();
     const viewBounds = map.getBounds().pad(0.25);
-    const waypointsOnly = zoom < 2.75;
+    // Scale the overview detail threshold with the map's native zoom so big
+    // combined maps (Huanglong, Rinascita) stay readable at fit zoom instead
+    // of dumping hundreds of overlapping icons on the coastline.
+    const waypointsOnly = zoom < Math.max(2.0, maxZoom - 3.25);
+    compactMarkersRef.current =
+      markersRef.current.length > 5000 && zoom < maxZoom - 2.5;
 
     const candidates: MapMarker[] = [];
     for (const item of markersRef.current) {
@@ -409,7 +444,7 @@ export function MapCanvas({
       markerCategoryRef.current.set(item.id, item.category);
       applyMarkerSprite(marker, item.id, item.category);
     }
-  }, [applyMarkerSprite]);
+  }, [applyMarkerSprite, maxZoom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -420,7 +455,7 @@ export function MapCanvas({
     return () => {
       map.off("moveend zoomend", onMove);
     };
-  }, [markers, mapVersion, syncVisibleMarkers]);
+  }, [markers, mapVersion, maxZoom, syncVisibleMarkers]);
 
   useEffect(() => {
     for (const [id, marker] of markerRefsRef.current.entries()) {
@@ -447,6 +482,15 @@ export function MapCanvas({
       );
     }
   };
+  const locatePlayer = () => {
+    const map = mapRef.current;
+    if (!map || position === null) return;
+    const target = toLatLng(position.x, position.y);
+    const zoom = Math.max(map.getZoom(), Math.max(0, maxZoom - 2));
+    onEnableFollowRef.current();
+    hasFollowedRef.current = true;
+    map.setView(target, zoom, { animate: true });
+  };
 
   return (
     <div className="map-stage">
@@ -454,22 +498,56 @@ export function MapCanvas({
       <div ref={readoutRef} className="map-readout" aria-hidden="true">
         E —  ·  S —
       </div>
-      <div className="map-controls hud-interactive">
-        <button type="button" onClick={zoomIn} aria-label="Zoom in">
-          <span aria-hidden="true">+</span>
-        </button>
-        <button type="button" onClick={zoomOut} aria-label="Zoom out">
-          <span aria-hidden="true">−</span>
-        </button>
+      <div className="map-controls hud-interactive" role="group" aria-label="Map controls">
+        <div className="map-controls__zoom" role="group" aria-label="Zoom">
+          <button type="button" onClick={zoomIn} aria-label="Zoom in" title="Zoom in">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button type="button" onClick={zoomOut} aria-label="Zoom out" title="Zoom out">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+        </div>
+        <span className="map-controls__divider" aria-hidden="true" />
         <button
           type="button"
           onClick={resetView}
-          aria-label="Reset map view"
-          className="map-controls__reset"
+          aria-label="Fit whole map in view"
+          title="Fit whole map in view"
+          className="map-controls__action"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5" />
           </svg>
+          <span>Fit map</span>
+        </button>
+        <button
+          type="button"
+          onClick={locatePlayer}
+          disabled={position === null}
+          aria-label={
+            position === null
+              ? "Center on player (no fix yet)"
+              : "Center map on player"
+          }
+          title={
+            position === null
+              ? "Waiting for a position fix"
+              : "Center the map on your position"
+          }
+          className={`map-controls__action map-controls__locate ${
+            follow && position !== null ? "is-on" : ""
+          }`}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="5" />
+            <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+            <circle cx="12" cy="12" r="1.4" className="map-controls__core" />
+          </svg>
+          <span>{follow && position !== null ? "Following" : "Center me"}</span>
         </button>
       </div>
     </div>

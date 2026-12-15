@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ConnectionStatus, MapRegion } from "../lib/types";
+import { MapSwitcher } from "./MapSwitcher";
 
 interface TopBarProps {
   connection: ConnectionStatus;
@@ -72,20 +73,11 @@ export function TopBar({
 
       <div className="topbar__meta">
         {regions.length > 0 ? (
-          <label className="topbar__region">
-            <span className="sr-only">Region</span>
-            <select
-              value={activeRegion ?? ""}
-              onChange={(event) => onRegion(event.target.value)}
-              title="Switch region"
-            >
-              {regions.map((region) => (
-                <option key={region.region} value={region.region}>
-                  {region.region}
-                </option>
-              ))}
-            </select>
-          </label>
+          <MapSwitcher
+            regions={regions}
+            activeRegion={activeRegion}
+            onRegion={onRegion}
+          />
         ) : null}
         <span className="topbar__map" title="Active map image">
           {mapLabel}

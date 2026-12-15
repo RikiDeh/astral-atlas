@@ -5,6 +5,12 @@ export type TrackState =
   | "LOST_LOCK"
   | "DISCONNECTED";
 
+export interface TrackerMatch {
+  region: string;
+  x: number;
+  y: number;
+}
+
 export interface TrackerPayload {
   x: number | null;
   y: number | null;
@@ -12,6 +18,8 @@ export interface TrackerPayload {
   state: TrackState;
   timestamp: number;
   region?: string | null;
+  /** Every region whose bounds contain the coordinate (sub-maps overlap the overworld). */
+  matches?: TrackerMatch[];
 }
 
 export interface TrackerSnapshot extends TrackerPayload {
@@ -46,9 +54,20 @@ export interface MapManifest {
   tileCount: number;
 }
 
-/** A region available for display, listed in /regions.json. */
+/** Source region folded into a display map, with its pixel offset on that canvas. */
+export interface RegionMember {
+  region: string;
+  offsetX: number;
+  offsetY: number;
+}
+
+/** A map available for display, listed in /regions.json. */
 export interface MapRegion {
   region: string;
+  label: string;
+  group: string;
+  kind: string;
+  frame?: number;
   width: number;
   height: number;
   maxZoom: number;
@@ -57,4 +76,5 @@ export interface MapRegion {
   tilesPath: string;
   markersPath: string | null;
   markerCount?: number;
+  members: RegionMember[];
 }

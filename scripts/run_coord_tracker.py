@@ -40,8 +40,9 @@ if str(ROOT) not in sys.path:
 
 from tracker.config import AppConfig  # noqa: E402
 from tracker.coordinates import (  # noqa: E402
+    RegionFix,
     load_all_regions,
-    resolve_fix,
+    resolve_matches,
 )
 from tracker.ctc import CtcReader, resolve_model_path  # noqa: E402
 from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
@@ -219,7 +220,8 @@ async def run(args: argparse.Namespace) -> int:
     )
 
     gate = FixGate(confirm_frames=1 if (args.once or args.image is not None) else 2)
-    last_fix = None
+    last_fix: RegionFix | None = None
+    last_matches: list[RegionFix] = []
     failures = 0
     dumps = 0
     if args.dump_dir is not None:
@@ -270,18 +272,27 @@ async def run(args: argparse.Namespace) -> int:
 
             state = gate.offer(coord, timestamp)
             fix = None
+            matches: list[RegionFix] = []
             if state == LOCKED and gate.coord is not None:
-                resolved = resolve_fix(gate.coord, regions, frame=args.frame)
-                if resolved is None:
+                matches = resolve_matches(gate.coord, regions, frame=args.frame)
+                if not matches:
                     # Confirmable read but outside every mapped region: don't
                     # publish a bogus dot; wait for a new consensus.
                     gate.reset()
                     state = SEARCHING
                 else:
-                    last_fix = resolved
-                    fix = resolved
+                    fix = matches[0]
+                    last_fix = fix
+                    last_matches = matches
             elif state == PAUSED:
                 fix = last_fix
+                matches = last_matches
+
+            def match_payload(items: list[RegionFix]) -> list[dict[str, object]]:
+                return [
+                    {"region": item.region, "x": round(item.x, 1), "y": round(item.y, 1)}
+                    for item in items
+                ]
 
             if state == LOCKED and fix is not None:
                 payload = {
@@ -293,6 +304,7 @@ async def run(args: argparse.Namespace) -> int:
                     "state": LOCKED,
                     "timestamp": timestamp,
                     "region": fix.region,
+                    "matches": match_payload(matches),
                 }
             elif state == PAUSED and last_fix is not None:
                 payload = {
@@ -302,6 +314,7 @@ async def run(args: argparse.Namespace) -> int:
                     "state": PAUSED,
                     "timestamp": timestamp,
                     "region": last_fix.region,
+                    "matches": match_payload(matches),
                 }
             else:
                 payload = {
@@ -311,6 +324,7 @@ async def run(args: argparse.Namespace) -> int:
                     "state": SEARCHING,
                     "timestamp": timestamp,
                     "region": None,
+                    "matches": [],
                 }
 
             if server is not None:

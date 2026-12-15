@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type {
   ConnectionStatus,
   TrackState,
+  TrackerMatch,
   TrackerPayload,
   TrackerSnapshot,
 } from "../lib/types";
@@ -26,6 +27,25 @@ function parsePayload(raw: string): TrackerPayload | null {
     if (typeof data.confidence !== "number") return null;
     if (!isTrackState(data.state)) return null;
     if (typeof data.timestamp !== "number") return null;
+    const matches: TrackerMatch[] = [];
+    if (Array.isArray(data.matches)) {
+      for (const item of data.matches) {
+        if (typeof item !== "object" || item === null) continue;
+        const record = item as Record<string, unknown>;
+        const region = typeof record.region === "string" ? record.region.trim() : "";
+        const mx = record.x;
+        const my = record.y;
+        if (
+          region &&
+          typeof mx === "number" &&
+          Number.isFinite(mx) &&
+          typeof my === "number" &&
+          Number.isFinite(my)
+        ) {
+          matches.push({ region, x: mx, y: my });
+        }
+      }
+    }
     return {
       x,
       y,
@@ -36,6 +56,7 @@ function parsePayload(raw: string): TrackerPayload | null {
         typeof data.region === "string" && data.region.trim()
           ? data.region.trim()
           : null,
+      matches,
     };
   } catch {
     return null;

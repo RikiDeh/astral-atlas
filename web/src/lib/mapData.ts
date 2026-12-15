@@ -1,4 +1,4 @@
-import type { MapManifest, MapMarker, MapRegion } from "./types";
+import type { MapManifest, MapMarker, MapRegion, RegionMember } from "./types";
 
 export const FALLBACK_MANIFEST: MapManifest = {
   width: 1920,
@@ -133,6 +133,26 @@ export async function loadMarkers(): Promise<MarkersLoad> {
   return { markers: [], available: false, source: "none" };
 }
 
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function sanitizeMembers(value: unknown, region: string): RegionMember[] {
+  if (Array.isArray(value)) {
+    const members: RegionMember[] = [];
+    for (const item of value) {
+      if (typeof item !== "object" || item === null) continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.region === "string" ? record.region.trim() : "";
+      const offsetX = finiteNumber(record.offsetX) ?? 0;
+      const offsetY = finiteNumber(record.offsetY) ?? 0;
+      if (id) members.push({ region: id, offsetX, offsetY });
+    }
+    if (members.length > 0) return members;
+  }
+  return [{ region, offsetX: 0, offsetY: 0 }];
+}
+
 function sanitizeRegion(value: unknown): MapRegion | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -144,8 +164,27 @@ function sanitizeRegion(value: unknown): MapRegion | null {
     typeof record.maxZoom === "number" && Number.isInteger(record.maxZoom)
       ? record.maxZoom
       : 0;
+  const label =
+    typeof record.label === "string" && record.label.trim()
+      ? record.label.trim()
+      : region;
+  const group =
+    typeof record.group === "string" && record.group.trim()
+      ? record.group.trim()
+      : "Other maps";
+  const kind =
+    typeof record.kind === "string" && record.kind.trim()
+      ? record.kind.trim()
+      : "overworld";
   return {
     region,
+    label,
+    group,
+    kind,
+    frame:
+      typeof record.frame === "number" && Number.isInteger(record.frame)
+        ? record.frame
+        : undefined,
     width,
     height,
     maxZoom,
@@ -161,6 +200,7 @@ function sanitizeRegion(value: unknown): MapRegion | null {
         : null,
     markerCount:
       typeof record.markerCount === "number" ? record.markerCount : undefined,
+    members: sanitizeMembers(record.members, region),
   };
 }
 

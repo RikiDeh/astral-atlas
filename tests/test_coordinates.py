@@ -12,9 +12,11 @@ from tracker.coordinates import (
     RegionMeta,
     WorldCoordinate,
     game_to_pixel,
+    load_all_regions,
     load_overworld_regions,
     parse_coordinate_text,
     resolve_fix,
+    resolve_matches,
     resolve_overworld_fix,
     resolve_text,
 )
@@ -200,3 +202,69 @@ def test_resolve_fix_prefers_overworld() -> None:
 
     pinned = resolve_fix(coord, [sub, over], frame=900)
     assert pinned is not None and pinned.region == "tethys"
+
+
+def test_resolve_matches_returns_overlapping_submap_and_overworld() -> None:
+    """Lahai coordinates also fall inside Frostlands Surface; keep both."""
+    roysurface = RegionMeta(
+        region="roysurface",
+        frame=8,
+        min_x=-4,
+        max_x=2,
+        min_y=4,
+        max_y=13,
+        width=7 * 1024,
+        height=10 * 1024,
+    )
+    lahai = RegionMeta(
+        region="lahai",
+        frame=906,
+        min_x=-7,
+        max_x=4,
+        min_y=3,
+        max_y=13,
+        width=12 * 1024,
+        height=11 * 1024,
+    )
+    coord = WorldCoordinate(x=148.6, y=-6345.3, z=0.0)
+    matches = resolve_matches(coord, [roysurface, lahai])
+    assert [match.region for match in matches] == ["roysurface", "lahai"]
+    assert [match.frame for match in matches] == [8, 906]
+
+    lahai_match = matches[1]
+    expected_x, expected_y = game_to_pixel(148.6, -6345.3, -7, 13)
+    assert math.isclose(lahai_match.x, expected_x, abs_tol=1e-6)
+    assert math.isclose(lahai_match.y, expected_y, abs_tol=1e-6)
+
+    # Primary resolution stays overworld-first unless the scene is pinned.
+    primary = resolve_fix(coord, [roysurface, lahai])
+    assert primary is not None and primary.region == "roysurface"
+    pinned = resolve_fix(coord, [roysurface, lahai], frame=906)
+    assert pinned is not None and pinned.region == "lahai"
+    pinned_matches = resolve_matches(coord, [roysurface, lahai], frame=906)
+    assert [match.region for match in pinned_matches] == ["lahai"]
+
+
+def test_real_submap_areas_resolve_to_their_own_map() -> None:
+    """Every imported sub-map (Lahai included) must match its own bounds."""
+    maps_dir = Path(__file__).resolve().parents[1] / "assets" / "maps"
+    regions_json = maps_dir.parent / "kuro_cache" / "regions.json"
+    if not maps_dir.is_dir() or not regions_json.is_file():
+        pytest.skip("local Kuro assets are not imported")
+    regions = load_all_regions(maps_dir)
+    if not any(meta.region == "lahai" for meta in regions):
+        pytest.skip("Lahai manifest is not imported")
+    data = json.loads(regions_json.read_text(encoding="utf-8"))
+    checked = 0
+    for region in data.get("regions", []):
+        if region.get("kind") != "subworld":
+            continue
+        for area in region.get("areas", []):
+            coord = WorldCoordinate(x=float(area["gameX"]), y=float(area["gameY"]), z=0.0)
+            matches = resolve_matches(coord, regions)
+            assert any(match.region == region["id"] for match in matches), (
+                f"{region['id']} area {area.get('name')} is missing from its own map "
+                f"(matches: {[match.region for match in matches]})"
+            )
+            checked += 1
+    assert checked > 0

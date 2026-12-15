@@ -75,19 +75,31 @@ export function TelemetryPanel({
         </div>
       </dl>
 
-      <div className="telemetry__row">
-        <span className="micro-label">Auto-follow</span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={follow}
-          aria-label="Auto-follow character"
-          className={`switch ${follow ? "is-on" : ""}`}
-          onClick={onToggleFollow}
-        >
+      <button
+        type="button"
+        role="switch"
+        aria-checked={follow}
+        aria-label="Follow player on the map"
+        className={`follow-toggle ${follow ? "is-on" : ""}`}
+        onClick={onToggleFollow}
+      >
+        <span className="follow-toggle__icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="5.5" />
+            <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+            <circle cx="12" cy="12" r="1.6" className="is-core" />
+          </svg>
+        </span>
+        <span className="follow-toggle__text">
+          <span className="follow-toggle__label">Follow player</span>
+          <span className="follow-toggle__hint">
+            {follow ? "Camera tracks every fix" : "Camera stays where you pan"}
+          </span>
+        </span>
+        <span className={`switch ${follow ? "is-on" : ""}`} aria-hidden="true">
           <span className="switch__knob" />
-        </button>
-      </div>
+        </span>
+      </button>
 
       <footer className="telemetry__footer">
         <span className={`connection connection--${connection}`}>

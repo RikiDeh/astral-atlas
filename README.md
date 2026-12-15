@@ -73,7 +73,7 @@ automation.
 ```bash
 # 1. Ambil aset peta + marker Kuro (sekali; masuk assets/ yang git-ignored)
 python scripts/import_kuro_assets.py --region all --workers 12
-python scripts/build_web_regions.py --all-overworld
+python scripts/build_web_regions.py --all
 
 # 2. Ambil model OCR koordinat 1 MB (sekali; GPL-3.0, tidak di-commit)
 python scripts/fetch_ctc_model.py
@@ -90,8 +90,16 @@ cd web && npm install && npm run dev
 - `--fps 2` sudah cukup dan ramah PC lemah; gerak dot di UI tetap halus.
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
-- Region terdeteksi otomatis dari koordinat; `--frame 906` memaksa sub-map
-  (mis. Lahai) saat koordinat lokalnya tumpang tindih dengan overworld.
+- Peta besar sudah menyatu: **Huanglong** (Jinzhou + Mengzhou) dan **Rinascita**
+  (Ragunna + Septimont) masing-masing satu kanvas; peta layered seperti **Lahai
+  Roi** tetap terpisah dan tersusun rapi di pemilih peta berdasarkan wilayah.
+- Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs
+  Frostlands Surface). Tracker mengirim semua kandidat region, jadi peta yang
+  sedang dipilih di UI tetap menampilkan dot di posisi benar dan pilihan peta
+  terakhir diingat browser. `--frame 906` memaksa auto-switch ke scene Lahai.
+- Tombol peta: **Fit map** dan **Center me** (plus zoom), pemilih peta
+  berkelompok, panel marker memakai istilah *found* yang konsisten, dan dot
+  pemain didesain ulang (bead + reticle + pulse).
 - Troubleshooting lengkap: `docs/SETUP.md` bagian **Live map koordinat**.
 
 ## Struktur Project

@@ -99,7 +99,7 @@ export function MarkerPanel({
           <p className="micro-label">Wayfinder Index</p>
           <h2 className="index__title">Chart &amp; Cache</h2>
         </div>
-        <div className="index__progress" aria-label={`${collected.size} of ${totalCount} logged`}>
+        <div className="index__progress" aria-label={`${collected.size} of ${totalCount} marked as found`}>
           <span className="index__progress-value">
             {String(collected.size).padStart(2, "0")}
             <span> / {String(totalCount).padStart(2, "0")}</span>
@@ -116,7 +116,7 @@ export function MarkerPanel({
           type="search"
           value={query}
           onChange={(event) => onQuery(event.target.value)}
-          placeholder="Search charted marks"
+          placeholder="Search markers by name or type"
           aria-label="Search markers"
         />
         {query ? (
@@ -148,9 +148,10 @@ export function MarkerPanel({
           type="button"
           className={`chip chip--toggle ${hideCollected ? "is-on" : ""}`}
           aria-pressed={hideCollected}
+          aria-label="Hide markers already marked as found"
           onClick={onToggleHideCollected}
         >
-          Hide logged
+          Hide found
         </button>
       </div>
 
@@ -183,8 +184,13 @@ export function MarkerPanel({
             <span>S {roundCoord(selected.y)}</span>
           </div>
           <div className="detail__actions">
-            <button type="button" className="ghost-button" onClick={() => onFocus(selected)}>
-              Centre map
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => onFocus(selected)}
+              title="Pan and zoom the map to this marker"
+            >
+              Show on map
             </button>
             <button
               type="button"
@@ -192,7 +198,7 @@ export function MarkerPanel({
               aria-pressed={collected.has(selected.id)}
               onClick={() => onToggleCollected(selected.id)}
             >
-              {collected.has(selected.id) ? "Logged" : "Log find"}
+              {collected.has(selected.id) ? "Found ✓" : "Mark as found"}
             </button>
           </div>
         </article>
@@ -239,10 +245,14 @@ export function MarkerPanel({
                 <button
                   type="button"
                   className="index__focus"
-                  aria-label={`Centre map on ${marker.name}`}
+                  aria-label={`Show ${marker.name} on the map`}
+                  title="Show on map"
                   onClick={() => onFocus(marker)}
                 >
-                  ◎
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="5" />
+                    <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+                  </svg>
                 </button>
               </div>
             );
@@ -256,14 +266,19 @@ export function MarkerPanel({
           className="index__more ghost-button"
           onClick={() => setLimit((value) => value + PAGE)}
         >
-          Load more · {shown.length} / {markers.length}
+          Load more · showing {shown.length} of {markers.length}
         </button>
       ) : null}
 
       <footer className="index__foot">
         <span>{sourceLabel}</span>
-        <button type="button" onClick={onClearCollected} disabled={collected.size === 0}>
-          Clear log
+        <button
+          type="button"
+          onClick={onClearCollected}
+          disabled={collected.size === 0}
+          title="Remove every found mark from this browser"
+        >
+          Clear found marks
         </button>
       </footer>
     </section>
