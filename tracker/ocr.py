@@ -107,6 +107,14 @@ class CoordinateReader:
         wide_px = min(self._wide_px, width)
 
         tight_text = self._recognize(band_bgr[:, :tight_px])
+        # A complete tight read already has both magnitudes *and* the correct
+        # leading sign, so the slower wide pass is unnecessary. This roughly
+        # halves the per-frame OCR cost in the common case.
+        tight_pair = parse_pair(tight_text)
+        if tight_pair is not None:
+            coord = WorldCoordinate(float(tight_pair[0]), float(tight_pair[1]), 0.0)
+            return BandRead(coord, tight_text, "", 0.9)
+
         wide_text = (
             self._recognize(band_bgr[:, :wide_px]) if wide_px > tight_px else ""
         )

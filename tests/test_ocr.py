@@ -2,7 +2,43 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from tracker.ocr import CoordinateReader, first_signed, parse_pair
+
+
+class _StubEngine:
+    """Fake RapidOCR that returns scripted texts and counts calls."""
+
+    def __init__(self, texts: list[str]) -> None:
+        self._texts = texts
+        self.calls = 0
+
+    def __call__(self, image, **kwargs):  # noqa: ANN001, ANN003
+        text = self._texts[min(self.calls, len(self._texts) - 1)]
+        self.calls += 1
+        box = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        return [[box, text, 0.9]], None
+
+
+def test_read_skips_wide_pass_when_tight_is_complete() -> None:
+    engine = _StubEngine(["-6847,-832,-221"])
+    reader = CoordinateReader(engine, tight_px=20, wide_px=40)
+    band = np.zeros((10, 60, 3), dtype=np.uint8)
+    read = reader.read(band)
+    assert read.coord is not None
+    assert (read.coord.x, read.coord.y) == (-6847.0, -832.0)
+    assert engine.calls == 1
+
+
+def test_read_uses_wide_pass_when_tight_is_partial() -> None:
+    engine = _StubEngine(["-6847", "-6847,-832"])
+    reader = CoordinateReader(engine, tight_px=20, wide_px=40)
+    band = np.zeros((10, 60, 3), dtype=np.uint8)
+    read = reader.read(band)
+    assert read.coord is not None
+    assert (read.coord.x, read.coord.y) == (-6847.0, -832.0)
+    assert engine.calls == 2
 
 
 def test_parse_comma_form() -> None:
