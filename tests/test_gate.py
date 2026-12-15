@@ -48,3 +48,30 @@ def test_small_movement_updates() -> None:
     assert gate.offer(_c(0, 0), 0.0) == LOCKED
     assert gate.offer(_c(10, 10), 0.5) == LOCKED
     assert gate.coord == _c(10, 10)
+
+
+def test_sign_flip_is_held_until_confirmed() -> None:
+    gate = FixGate(confirm_frames=1)
+    assert gate.offer(_c(-6830, -834), 0.0) == LOCKED
+    flipped = _c(-6830, 834)
+    # A dropped Y minus is a mirror: one frame must not move the dot.
+    for step in range(1, 6):
+        assert gate.offer(flipped, step * 0.5) == PAUSED
+    assert gate.offer(flipped, 3.0) == LOCKED
+    assert gate.coord == flipped
+
+
+def test_intermittent_sign_flip_never_moves_the_dot() -> None:
+    gate = FixGate(confirm_frames=1)
+    assert gate.offer(_c(-6830, -834), 0.0) == LOCKED
+    for step in range(10):
+        assert gate.offer(_c(-6830, 834), 1.0 + step * 2) == PAUSED
+        assert gate.offer(_c(-6830, -834), 2.0 + step * 2) == LOCKED
+    assert gate.coord == _c(-6830, -834)
+
+
+def test_x_sign_flip_is_also_held() -> None:
+    gate = FixGate(confirm_frames=1)
+    assert gate.offer(_c(-6996, -733), 0.0) == LOCKED
+    assert gate.offer(_c(6996, -733), 0.5) == PAUSED
+    assert gate.coord == _c(-6996, -733)
