@@ -79,6 +79,7 @@ export default function App() {
             : null;
         const initial =
           result.regions.find((item) => item.region === fromUrl)?.region ??
+          result.regions.find((item) => item.region === "jinzhou")?.region ??
           result.regions[0].region;
         setActiveRegionId(initial);
         return;
