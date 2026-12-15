@@ -10,10 +10,12 @@ import { categoryColor, defaultWsUrl } from "./lib/mapCoords";
 import {
   loadManifest,
   loadMarkers,
+  loadRegionMarkers,
+  loadRegions,
   type ManifestLoad,
   type MarkersLoad,
 } from "./lib/mapData";
-import type { TrackState } from "./lib/types";
+import type { MapRegion, TrackState } from "./lib/types";
 
 const WS_STORAGE_KEY = "wuwa.wsUrl";
 
@@ -49,6 +51,8 @@ function BootScreen() {
 export default function App() {
   const [manifestLoad, setManifestLoad] = useState<ManifestLoad | null>(null);
   const [markersLoad, setMarkersLoad] = useState<MarkersLoad | null>(null);
+  const [regions, setRegions] = useState<MapRegion[]>([]);
+  const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
   const [tileWarning, setTileWarning] = useState(false);
   const [warningDismissed, setWarningDismissed] = useState(false);
   const [follow, setFollow] = useState(true);
@@ -65,18 +69,59 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadManifest().then((load) => {
+    void loadRegions().then((result) => {
       if (cancelled) return;
-      setManifestLoad(load);
-      if (!load.available) setTileWarning(true);
-    });
-    void loadMarkers().then((load) => {
-      if (!cancelled) setMarkersLoad(load);
+      if (result.available) {
+        setRegions(result.regions);
+        const fromUrl =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("region")
+            : null;
+        const initial =
+          result.regions.find((item) => item.region === fromUrl)?.region ??
+          result.regions[0].region;
+        setActiveRegionId(initial);
+        return;
+      }
+      // Legacy single-map fallback (no regions.json).
+      void loadManifest().then((load) => {
+        if (cancelled) return;
+        setManifestLoad(load);
+        if (!load.available) setTileWarning(true);
+      });
+      void loadMarkers().then((load) => {
+        if (!cancelled) setMarkersLoad(load);
+      });
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (activeRegionId === null) return;
+    const region = regions.find((item) => item.region === activeRegionId);
+    if (!region) return;
+    let cancelled = false;
+    setManifestLoad({
+      available: true,
+      manifest: {
+        width: region.width,
+        height: region.height,
+        tileSize: 256,
+        minZoom: 0,
+        maxZoom: region.maxZoom,
+        tileCount: region.tileCount,
+      },
+    });
+    setMarkersLoad(null);
+    void loadRegionMarkers(region.markersPath).then((load) => {
+      if (!cancelled) setMarkersLoad(load);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRegionId, regions]);
 
   useEffect(() => {
     try {
@@ -137,6 +182,16 @@ export default function App() {
       : null;
   const confidence = payload?.confidence ?? 0;
 
+  // Auto-follow the region the tracker reports (only while following live).
+  const serverRegion = payload?.region ?? null;
+  useEffect(() => {
+    if (!follow || !serverRegion) return;
+    if (!regions.some((item) => item.region === serverRegion)) return;
+    setActiveRegionId((current) =>
+      current === serverRegion ? current : serverRegion,
+    );
+  }, [follow, serverRegion, regions]);
+
   const toggleCategory = useCallback((name: string) => {
     setHiddenCategories((previous) => {
       const next = new Set(previous);
@@ -166,6 +221,9 @@ export default function App() {
   if (manifestLoad === null) return <BootScreen />;
 
   const { manifest } = manifestLoad;
+  const activeRegion =
+    regions.find((item) => item.region === activeRegionId) ?? null;
+  const tilesPath = activeRegion?.tilesPath ?? "/tiles/{z}/{x}/{y}.png";
   const sourceLabel =
     markersLoad === null
       ? "Loading index…"
@@ -173,7 +231,7 @@ export default function App() {
         ? "No marker file"
         : markersLoad.source;
   const mapLabel = manifestLoad.available
-    ? `Local chart · ${manifest.width}×${manifest.height}`
+    ? `${activeRegion?.region ?? "Local chart"} · ${manifest.width}×${manifest.height}`
     : "Chart unavailable";
 
   return (
@@ -184,13 +242,22 @@ export default function App() {
     >
       <div className="atmosphere" aria-hidden="true" />
 
-      <TopBar connection={status} wsUrl={wsUrl} mapLabel={mapLabel} />
+      <TopBar
+        connection={status}
+        wsUrl={wsUrl}
+        mapLabel={mapLabel}
+        regions={regions}
+        activeRegion={activeRegionId}
+        onRegion={setActiveRegionId}
+      />
 
       <main className="stage">
         <MapCanvas
+          key={activeRegionId ?? "legacy"}
           width={manifest.width}
           height={manifest.height}
           maxZoom={manifest.maxZoom}
+          tilesPath={tilesPath}
           follow={follow}
           focus={focus}
           position={position}

@@ -11,6 +11,7 @@ export interface TrackerPayload {
   confidence: number;
   state: TrackState;
   timestamp: number;
+  region?: string | null;
 }
 
 export interface TrackerSnapshot extends TrackerPayload {
@@ -43,4 +44,17 @@ export interface MapManifest {
   minZoom: number;
   maxZoom: number;
   tileCount: number;
+}
+
+/** A region available for display, listed in /regions.json. */
+export interface MapRegion {
+  region: string;
+  width: number;
+  height: number;
+  maxZoom: number;
+  minZoom: number;
+  tileCount: number;
+  tilesPath: string;
+  markersPath: string | null;
+  markerCount?: number;
 }

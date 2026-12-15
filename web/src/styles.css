@@ -266,6 +266,25 @@ time {
   white-space: nowrap;
 }
 
+.topbar__region select {
+  appearance: none;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--bone-dim);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.topbar__region select:hover {
+  border-color: rgba(201, 164, 92, 0.5);
+  color: var(--brass-bright);
+}
+
 .link-pill {
   display: inline-flex;
   align-items: center;
@@ -399,7 +418,7 @@ time {
 }
 
 .leaflet-container {
-  background: transparent;
+  background: #042634;
 }
 
 .leaflet-control-container {

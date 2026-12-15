@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import type { ConnectionStatus } from "../lib/types";
+import type { ConnectionStatus, MapRegion } from "../lib/types";
 
 interface TopBarProps {
   connection: ConnectionStatus;
   wsUrl: string;
   mapLabel: string;
+  regions: MapRegion[];
+  activeRegion: string | null;
+  onRegion: (id: string) => void;
 }
 
 const CONNECTION_COPY: Record<ConnectionStatus, string> = {
@@ -34,7 +37,14 @@ function clockText(): string {
   });
 }
 
-export function TopBar({ connection, wsUrl, mapLabel }: TopBarProps) {
+export function TopBar({
+  connection,
+  wsUrl,
+  mapLabel,
+  regions,
+  activeRegion,
+  onRegion,
+}: TopBarProps) {
   const [clock, setClock] = useState(clockText);
 
   useEffect(() => {
@@ -61,6 +71,22 @@ export function TopBar({ connection, wsUrl, mapLabel }: TopBarProps) {
       </div>
 
       <div className="topbar__meta">
+        {regions.length > 0 ? (
+          <label className="topbar__region">
+            <span className="sr-only">Region</span>
+            <select
+              value={activeRegion ?? ""}
+              onChange={(event) => onRegion(event.target.value)}
+              title="Switch region"
+            >
+              {regions.map((region) => (
+                <option key={region.region} value={region.region}>
+                  {region.region}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <span className="topbar__map" title="Active map image">
           {mapLabel}
         </span>

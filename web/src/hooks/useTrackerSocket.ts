@@ -32,6 +32,10 @@ function parsePayload(raw: string): TrackerPayload | null {
       confidence: data.confidence,
       state: data.state,
       timestamp: data.timestamp,
+      region:
+        typeof data.region === "string" && data.region.trim()
+          ? data.region.trim()
+          : null,
     };
   } catch {
     return null;

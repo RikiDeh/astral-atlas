@@ -1,7 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { categoryColor, toLatLng } from "../lib/mapCoords";
+import { toLatLng } from "../lib/mapCoords";
+import { getCategorySprites, type SpriteSet } from "../lib/markerSprites";
 import type { MapMarker, TrackState } from "../lib/types";
+
+const MAX_VISIBLE_MARKERS = 700;
+const CATEGORY_PRIORITY: Record<string, number> = {
+  Waypoint: 0,
+  Chest: 1,
+  Echo: 2,
+  Puzzle: 3,
+  Quest: 4,
+  Resource: 5,
+  Other: 6,
+};
+
+class SpriteCircleMarker extends L.CircleMarker {
+  sprite: HTMLImageElement | null = null;
+  spriteSize = 24;
+
+  setSprite(sprite: HTMLImageElement, size: number) {
+    this.sprite = sprite;
+    this.spriteSize = size;
+    this.redraw();
+  }
+
+  _updatePath() {
+    const renderer = (this as unknown as { _renderer?: L.Canvas & { _ctx?: CanvasRenderingContext2D } })._renderer;
+    const point = (this as unknown as { _point?: L.Point })._point;
+    const ctx = renderer?._ctx;
+    if (ctx && point && this.sprite && this.sprite.complete && this.sprite.naturalWidth > 0) {
+      const half = this.spriteSize / 2;
+      ctx.drawImage(this.sprite, point.x - half, point.y - half, this.spriteSize, this.spriteSize);
+      return;
+    }
+    const proto = L.CircleMarker.prototype as unknown as { _updatePath?: () => void };
+    proto._updatePath?.call(this);
+  }
+}
 
 export interface MapFocus {
   x: number;
@@ -13,6 +49,7 @@ interface MapCanvasProps {
   width: number;
   height: number;
   maxZoom: number;
+  tilesPath: string;
   follow: boolean;
   focus: MapFocus | null;
   position: { x: number; y: number } | null;
@@ -45,6 +82,7 @@ export function MapCanvas({
   width,
   height,
   maxZoom,
+  tilesPath,
   follow,
   focus,
   position,
@@ -71,11 +109,9 @@ export function MapCanvas({
   const onManualPanRef = useRef(onManualPan);
   const onSelectRef = useRef(onSelectMarker);
   const onTileErrorRef = useRef(onTileError);
-  const markerRefsRef = useRef<Map<string, L.CircleMarker>>(new Map());
-  const markerColorRef = useRef<Map<string, string>>(new Map());
+  const markerRefsRef = useRef<Map<string, SpriteCircleMarker>>(new Map());
+  const markerCategoryRef = useRef<Map<string, string>>(new Map());
   const rendererRef = useRef<L.Canvas | null>(null);
-  const prevCollectedRef = useRef<Set<string>>(new Set());
-  const prevSelectedRef = useRef<string | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
 
   // Latest-value refs let the per-marker style updates avoid rebuilding 8k+
@@ -84,36 +120,22 @@ export function MapCanvas({
   collectedRef.current = collected;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
 
-  const styleMarker = useCallback((marker: L.CircleMarker, id: string) => {
-    const color = markerColorRef.current.get(id) ?? "#d8b56a";
+  const applyMarkerSprite = useCallback((marker: SpriteCircleMarker, id: string, category: string) => {
+    const sprites: SpriteSet = getCategorySprites(category, () => {
+      for (const item of markerRefsRef.current.values()) item.redraw();
+    });
     if (selectedRef.current === id) {
-      marker.setStyle({
-        radius: 8,
-        weight: 2.5,
-        color: "#ffffff",
-        fillColor: color,
-        fillOpacity: 1,
-        opacity: 1,
-      });
+      marker.setRadius(14);
+      marker.setSprite(sprites.selected, 28);
     } else if (collectedRef.current.has(id)) {
-      marker.setStyle({
-        radius: 3.2,
-        weight: 1,
-        color: "#48535e",
-        fillColor: "#5c6b78",
-        fillOpacity: 0.35,
-        opacity: 0.5,
-      });
+      marker.setRadius(9);
+      marker.setSprite(sprites.collected, 18);
     } else {
-      marker.setStyle({
-        radius: 4.5,
-        weight: 1,
-        color,
-        fillColor: color,
-        fillOpacity: 0.85,
-        opacity: 0.95,
-      });
+      marker.setRadius(12);
+      marker.setSprite(sprites.normal, 24);
     }
   }, []);
 
@@ -152,7 +174,7 @@ export function MapCanvas({
     ]);
 
     let tileErrors = 0;
-    const tiles = L.tileLayer("/tiles/{z}/{x}/{y}.png", {
+    const tiles = L.tileLayer(tilesPath, {
       tileSize: 256,
       minZoom: 0,
       maxZoom,
@@ -231,16 +253,14 @@ export function MapCanvas({
       liveMarkerRef.current = null;
       markerLayerRef.current = null;
       markerRefsRef.current.clear();
-      markerColorRef.current.clear();
+      markerCategoryRef.current.clear();
       rendererRef.current = null;
-      prevCollectedRef.current = new Set();
-      prevSelectedRef.current = null;
       initialViewRef.current = null;
       hasFollowedRef.current = false;
       map.remove();
       mapRef.current = null;
     };
-  }, [width, height, maxZoom]);
+  }, [width, height, maxZoom, tilesPath]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -341,66 +361,73 @@ export function MapCanvas({
     });
   }, [follow, position?.x, position?.y]);
 
-  useEffect(() => {
+  const syncVisibleMarkers = useCallback(() => {
+    const map = mapRef.current;
     const layer = markerLayerRef.current;
-    if (!layer) return;
+    if (!map || !layer) return;
+
+    const zoom = map.getZoom();
+    const viewBounds = map.getBounds().pad(0.25);
+    const waypointsOnly = zoom < 2.75;
+
+    const candidates: MapMarker[] = [];
+    for (const item of markersRef.current) {
+      const isSelected = selectedRef.current === item.id;
+      if (waypointsOnly && item.category !== "Waypoint" && !isSelected) continue;
+      const ll = toLatLng(item.x, item.y);
+      if (isSelected || viewBounds.contains(ll)) {
+        candidates.push(item);
+      }
+    }
+
+    if (candidates.length > MAX_VISIBLE_MARKERS) {
+      candidates.sort((a, b) => {
+        if (a.id === selectedRef.current) return -1;
+        if (b.id === selectedRef.current) return 1;
+        return (CATEGORY_PRIORITY[a.category] ?? 9) - (CATEGORY_PRIORITY[b.category] ?? 9);
+      });
+      candidates.length = MAX_VISIBLE_MARKERS;
+    }
+
     layer.clearLayers();
     markerRefsRef.current.clear();
-    markerColorRef.current.clear();
+    markerCategoryRef.current.clear();
 
     const renderer = rendererRef.current ?? undefined;
-    for (const item of markers) {
-      const color = categoryColor(item.category);
-      const marker = L.circleMarker(toLatLng(item.x, item.y), {
+    for (const item of candidates) {
+      const marker = new SpriteCircleMarker(toLatLng(item.x, item.y), {
         renderer,
-        radius: 4.5,
-        weight: 1,
-        color,
-        fillColor: color,
-        fillOpacity: 0.85,
-        opacity: 0.95,
+        radius: 12,
+        weight: 0,
+        fillOpacity: 0,
+        opacity: 0,
         bubblingMouseEvents: false,
       });
       marker.on("click", () => onSelectRef.current(item.id));
       marker.addTo(layer);
       markerRefsRef.current.set(item.id, marker);
-      markerColorRef.current.set(item.id, color);
-      styleMarker(marker, item.id);
+      markerCategoryRef.current.set(item.id, item.category);
+      applyMarkerSprite(marker, item.id, item.category);
     }
-
-    prevCollectedRef.current = new Set(collectedRef.current);
-    prevSelectedRef.current = selectedRef.current;
-  }, [markers, mapVersion, styleMarker]);
-
-  // Logged state changes only touch the markers that actually changed, so
-  // toggling a find never rebuilds the whole canvas layer.
-  useEffect(() => {
-    const previous = prevCollectedRef.current;
-    const current = collected;
-    const refs = markerRefsRef.current;
-    const changed = new Set<string>();
-    for (const id of current) if (!previous.has(id)) changed.add(id);
-    for (const id of previous) if (!current.has(id)) changed.add(id);
-    for (const id of changed) {
-      const marker = refs.get(id);
-      if (marker) styleMarker(marker, id);
-    }
-    prevCollectedRef.current = new Set(current);
-  }, [collected, styleMarker]);
+  }, [applyMarkerSprite]);
 
   useEffect(() => {
-    const refs = markerRefsRef.current;
-    const previous = prevSelectedRef.current;
-    if (previous !== null) {
-      const marker = refs.get(previous);
-      if (marker) styleMarker(marker, previous);
+    const map = mapRef.current;
+    if (!map) return;
+    syncVisibleMarkers();
+    const onMove = () => syncVisibleMarkers();
+    map.on("moveend zoomend", onMove);
+    return () => {
+      map.off("moveend zoomend", onMove);
+    };
+  }, [markers, mapVersion, syncVisibleMarkers]);
+
+  useEffect(() => {
+    for (const [id, marker] of markerRefsRef.current.entries()) {
+      const cat = markerCategoryRef.current.get(id) ?? "Other";
+      applyMarkerSprite(marker, id, cat);
     }
-    if (selectedId !== null) {
-      const marker = refs.get(selectedId);
-      if (marker) styleMarker(marker, selectedId);
-    }
-    prevSelectedRef.current = selectedId;
-  }, [selectedId, styleMarker]);
+  }, [collected, selectedId, applyMarkerSprite]);
 
   const zoomIn = () => mapRef.current?.zoomIn(0.5);
   const zoomOut = () => mapRef.current?.zoomOut(0.5);

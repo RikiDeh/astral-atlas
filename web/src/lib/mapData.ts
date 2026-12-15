@@ -1,4 +1,4 @@
-import type { MapManifest, MapMarker } from "./types";
+import type { MapManifest, MapMarker, MapRegion } from "./types";
 
 export const FALLBACK_MANIFEST: MapManifest = {
   width: 1920,
@@ -14,7 +14,7 @@ export interface ManifestLoad {
   available: boolean;
 }
 
-export type MarkerSource = "markers.json" | "markers.example.json" | "none";
+export type MarkerSource = string;
 
 export interface MarkersLoad {
   markers: MapMarker[];
@@ -131,4 +131,67 @@ export async function loadMarkers(): Promise<MarkersLoad> {
     };
   }
   return { markers: [], available: false, source: "none" };
+}
+
+function sanitizeRegion(value: unknown): MapRegion | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const region = typeof record.region === "string" ? record.region.trim() : "";
+  const width = positiveNumber(record.width);
+  const height = positiveNumber(record.height);
+  if (!region || width === null || height === null) return null;
+  const maxZoom =
+    typeof record.maxZoom === "number" && Number.isInteger(record.maxZoom)
+      ? record.maxZoom
+      : 0;
+  return {
+    region,
+    width,
+    height,
+    maxZoom,
+    minZoom: 0,
+    tileCount: typeof record.tileCount === "number" ? record.tileCount : 0,
+    tilesPath:
+      typeof record.tilesPath === "string" && record.tilesPath
+        ? record.tilesPath
+        : `/tiles/${region}/{z}/{x}/{y}.png`,
+    markersPath:
+      typeof record.markersPath === "string" && record.markersPath
+        ? record.markersPath
+        : null,
+    markerCount:
+      typeof record.markerCount === "number" ? record.markerCount : undefined,
+  };
+}
+
+export interface RegionsLoad {
+  regions: MapRegion[];
+  available: boolean;
+}
+
+export async function loadRegions(): Promise<RegionsLoad> {
+  try {
+    const response = await fetch("/regions.json", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = (await response.json()) as Record<string, unknown>;
+    const list = Array.isArray(data.regions) ? data.regions : [];
+    const regions = list
+      .map(sanitizeRegion)
+      .filter((item): item is MapRegion => item !== null);
+    if (regions.length === 0) throw new Error("no regions");
+    return { regions, available: true };
+  } catch {
+    return { regions: [], available: false };
+  }
+}
+
+export async function loadRegionMarkers(
+  path: string | null,
+): Promise<MarkersLoad> {
+  if (!path) return { markers: [], available: false, source: "none" };
+  const markers = await fetchMarkers(path);
+  if (markers === null) {
+    return { markers: [], available: false, source: "none" };
+  }
+  return { markers, available: true, source: path };
 }

@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,11 +35,38 @@ from tracker.preprocess import MODES, PreprocessParams, save_preprocessed_map  #
 from tracker.tiles import build_tile_pyramid  # noqa: E402
 
 IMAO_RAW_BASE = "https://raw.githubusercontent.com/kahvia-d/IMAO/main"
+WW_DATA_RAW_BASE = "https://raw.githubusercontent.com/Arikatsu/WutheringWaves_Data/3.8"
 KURO_TILE_BASE = "https://web-static.kurobbs.com/mcmap/tiles"
 
 TILE_SIZE = 1024
 VIRTUAL_MAP_SIZE = 850.0
 IMAGERY_MIN_BYTES = 100_000  # Transparent placeholder tiles are ~22-56 KB
+OCEAN_RGB = (4, 38, 52)
+
+# Common Kuro map marker terms (Chinese -> English)
+BUILTIN_ZH_TO_EN: dict[str, str] = {
+    "中枢信标": "Resonance Nexus",
+    "小型信标": "Resonance Beacon",
+    "奇藏箱": "Supply Chest",
+    "物资箱": "Supply Chest",
+    "潮汐之遗": "Tidal Heritage",
+    "声匣": "Sonance Casket",
+    "定风铎": "Windchimer",
+    "飞猎手": "Bobfly",
+    "观景点": "Viewpoint",
+    "无音区": "Tacet Field",
+    "先行公约": "Pioneer Association",
+    "纪念品商店": "Souvenir Store",
+    "“纪念品”商店": "Souvenir Store",
+    "声骸": "Echo",
+    "全息战略": "Tactical Hologram",
+    "隙声蝶": "Sonance Butterfly",
+    "寻音元件": "Sonance Element",
+    "流萤": "Firefly",
+    "碎星": "Starshard",
+    "溢彩画": "Overflowing Palette",
+    "梦境巡游": "Dream Patrol",
+}
 
 # Fallback scene origins from IMao-Core/src/Coordinate/CoordinateStruct.h
 DEFAULT_SCENE_ORIGINS: dict[int, tuple[float, float]] = {
@@ -106,6 +134,56 @@ def build_filter_lookup(filter_items: dict[str, Any]) -> dict[str, str]:
             elif zh:
                 lookup[key] = zh
     return lookup
+
+
+def build_zh_to_en_map(cache_dir: Path, refresh: bool = False) -> dict[str, str]:
+    """Build a Chinese -> English lookup table from WutheringWaves_Data textmaps."""
+    mapping = dict(BUILTIN_ZH_TO_EN)
+    pairs = [
+        ("Textmaps/zh-Hans/item/ItemInfo.json", "Textmaps/en/item/ItemInfo.json", "item_info"),
+        ("Textmaps/zh-Hans/area/Area.json", "Textmaps/en/area/Area.json", "area"),
+    ]
+    for zh_rel, en_rel, tag in pairs:
+        try:
+            zh_rows = fetch_cached_json(
+                f"{WW_DATA_RAW_BASE}/{zh_rel}",
+                cache_dir / f"textmaps/{tag}_zh.json",
+                refresh=refresh,
+            )
+            en_rows = fetch_cached_json(
+                f"{WW_DATA_RAW_BASE}/{en_rel}",
+                cache_dir / f"textmaps/{tag}_en.json",
+                refresh=refresh,
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        zh_by_id = {row["Id"]: str(row.get("Content") or "").strip() for row in zh_rows if "Id" in row}
+        for row in en_rows:
+            rid = row.get("Id")
+            en_text = str(row.get("Content") or "").strip()
+            zh_text = zh_by_id.get(rid, "")
+            if zh_text and en_text and zh_text not in mapping and len(zh_text) <= 40:
+                mapping[zh_text] = en_text
+    return mapping
+
+
+def translate_marker_name(
+    raw_name: str,
+    filter_name: str,
+    zh_to_en: dict[str, str],
+) -> str:
+    for candidate in (filter_name, raw_name):
+        if candidate in zh_to_en:
+            return zh_to_en[candidate]
+    # Substring fallback for compound Chinese names (e.g. "七丘声匣回收" -> contains "声匣")
+    for zh_key, en_val in BUILTIN_ZH_TO_EN.items():
+        if zh_key in raw_name:
+            return en_val
+    return filter_name or raw_name
+
+
+def has_cjk(text: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" for ch in text)
 
 
 def load_scene_origins(calibrations: dict[str, Any]) -> dict[int, tuple[float, float]]:
@@ -194,12 +272,24 @@ def stitch_region(
     canvas_w = grid_w * TILE_SIZE
     canvas_h = grid_h * TILE_SIZE
 
-    canvas = Image.new("RGBA", (canvas_w, canvas_h), (11, 16, 23, 255))
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (*OCEAN_RGB, 255))
     for tx, ty, path in valid_tiles:
         px = (tx - min_x) * TILE_SIZE
-        py = (ty - min_y) * TILE_SIZE
+        # Kuro tileY increases northward (+ty = North, -ty = South)
+        py = (max_y - ty) * TILE_SIZE
         with Image.open(path) as tile_img:
-            tile_rgba = tile_img.convert("RGBA")
+            arr = np.array(tile_img.convert("RGBA"))
+            # Replace pure-black edge padding in Kuro ocean tiles with ocean color
+            black_pad = (arr[:, :, 3] > 0) & (
+                arr[:, :, 0].astype(np.uint16)
+                + arr[:, :, 1].astype(np.uint16)
+                + arr[:, :, 2].astype(np.uint16)
+                <= 10
+            )
+            arr[black_pad, 0] = OCEAN_RGB[0]
+            arr[black_pad, 1] = OCEAN_RGB[1]
+            arr[black_pad, 2] = OCEAN_RGB[2]
+            tile_rgba = Image.fromarray(arr, mode="RGBA")
             canvas.paste(tile_rgba, (px, py), tile_rgba)
 
     out_image.parent.mkdir(parents=True, exist_ok=True)
@@ -221,26 +311,26 @@ def export_region_markers(
     state_items: list[dict[str, Any]],
     origins: dict[int, tuple[float, float]],
     filter_lookup: dict[str, str],
+    zh_to_en: dict[str, str],
     stitch_meta: dict[str, Any],
     out_markers: Path,
 ) -> int:
     state = int(region["frame"])
     origin_x, origin_y = origins.get(state, (0.0, 0.0))
     min_x = int(stitch_meta["minX"])
-    min_y = int(stitch_meta["minY"])
+    max_y = int(stitch_meta["maxY"])
     width = int(stitch_meta["width"])
     height = int(stitch_meta["height"])
     country_id = region.get("countryId")
 
-    # For frame 8 overworld, filter markers by nearest area anchor in same country
-    # or bounding box of this region's stitched tiles.
     exported: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
     for item_group in state_items:
         type_id = str(item_group.get("id") or "")
         raw_name = str(item_group.get("name") or type_id)
-        display_name = filter_lookup.get(type_id) or filter_lookup.get(raw_name) or raw_name
+        filter_name = filter_lookup.get(type_id) or filter_lookup.get(raw_name) or raw_name
+        display_name = translate_marker_name(raw_name, filter_name, zh_to_en)
         locs = item_group.get("location") or []
         for loc in locs:
             if state == 8 and country_id is not None and loc.get("countryId") != country_id:
@@ -253,7 +343,8 @@ def export_region_markers(
             game_x = (float(raw_x) - origin_x) / 100.0
             game_y = (float(raw_y) - origin_y) / 100.0
             px_x = (game_x / VIRTUAL_MAP_SIZE + 1.0 - min_x) * TILE_SIZE
-            px_y = (-game_y / VIRTUAL_MAP_SIZE + 1.0 - min_y) * TILE_SIZE
+            # Kuro state-*.json y increases southward, while tileY increases northward
+            px_y = (max_y + game_y / VIRTUAL_MAP_SIZE) * TILE_SIZE
 
             if not (0 <= px_x <= width and 0 <= px_y <= height):
                 continue
@@ -263,8 +354,13 @@ def export_region_markers(
                 continue
             seen_ids.add(mid)
 
-            desc = str(loc.get("description") or "").strip()
-            category = classify_category(f"{raw_name} {display_name}", desc)
+            raw_desc = str(loc.get("description") or "").strip()
+            category = classify_category(f"{raw_name} {display_name}", raw_desc)
+            desc = (
+                f"{region['id'].title()} · {category}"
+                if not raw_desc or has_cjk(raw_desc)
+                else raw_desc
+            )
             exported.append(
                 {
                     "id": mid,
@@ -272,7 +368,7 @@ def export_region_markers(
                     "category": category,
                     "x": round(px_x, 2),
                     "y": round(px_y, 2),
-                    "description": desc or f"Region: {region['id']}",
+                    "description": desc,
                 }
             )
 
@@ -369,6 +465,26 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     regions: list[dict[str, Any]] = regions_data["regions"]
+    # Add unified Overworld virtual region (all frame=8 maps combined seamlessly)
+    f8_tiles = [
+        p for p in (cache_dir / "tiles/8").glob("8_*.png") if p.stat().st_size >= IMAGERY_MIN_BYTES
+    ] if (cache_dir / "tiles/8").exists() else []
+    if f8_tiles:
+        f8_coords = [tuple(int(v) for v in p.stem.split("_")[1:]) for p in f8_tiles]
+        regions.append(
+            {
+                "id": "overworld",
+                "name": "Solaris-3 Overworld",
+                "frame": 8,
+                "countryId": None,
+                "tileBounds": {
+                    "minX": min(c[0] for c in f8_coords),
+                    "maxX": max(c[0] for c in f8_coords),
+                    "minY": min(c[1] for c in f8_coords),
+                    "maxY": max(c[1] for c in f8_coords),
+                },
+            }
+        )
     by_id = {r["id"]: r for r in regions}
     resource_version = str(
         regions_data.get("generatedFrom", {}).get("kuroResourceVersion")
@@ -376,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     origins = load_scene_origins(calibrations_data)
     filter_lookup = build_filter_lookup(filter_items_data)
+    zh_to_en = build_zh_to_en_map(cache_dir, refresh=args.refresh_meta)
 
     if args.list or not args.region:
         print(f"\nAvailable regions (resourceVersion={resource_version}):")
@@ -434,6 +551,7 @@ def main(argv: list[str] | None = None) -> int:
             state_items=state_cache[state],
             origins=origins,
             filter_lookup=filter_lookup,
+            zh_to_en=zh_to_en,
             stitch_meta=stitch_meta,
             out_markers=out_markers,
         )
