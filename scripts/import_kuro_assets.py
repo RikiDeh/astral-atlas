@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Import Wuthering Waves map tiles & markers for local use (git-ignored).
+
+Downloads region metadata, official Kuro map tiles, and community-curated
+marker datasets (from kahvia-d/IMAO & Kuro public static CDN) into ``assets/``,
+stitches full-region reference maps, converts markers into ``web/public/markers.json``
+format, and optionally activates a region for the Web UI & CV tracker.
+
+Examples:
+    python scripts/import_kuro_assets.py --list
+    python scripts/import_kuro_assets.py --region jinzhou --activate jinzhou
+    python scripts/import_kuro_assets.py --region all --workers 12
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tracker.preprocess import MODES, PreprocessParams, save_preprocessed_map  # noqa: E402
+from tracker.tiles import build_tile_pyramid  # noqa: E402
+
+IMAO_RAW_BASE = "https://raw.githubusercontent.com/kahvia-d/IMAO/main"
+KURO_TILE_BASE = "https://web-static.kurobbs.com/mcmap/tiles"
+
+TILE_SIZE = 1024
+VIRTUAL_MAP_SIZE = 850.0
+IMAGERY_MIN_BYTES = 100_000  # Transparent placeholder tiles are ~22-56 KB
+
+# Fallback scene origins from IMao-Core/src/Coordinate/CoordinateStruct.h
+DEFAULT_SCENE_ORIGINS: dict[int, tuple[float, float]] = {
+    8: (2474.0, 1957.0),
+    900: (8593.0, 1382.0),
+    905: (7437.0, 13783.0),
+    903: (2433.0, 9030.0),
+    906: (21662.0, 13138.0),
+    902: (0.0, 0.0),
+    909: (0.0, 0.0),
+    910: (0.0, 0.0),
+    912: (0.0, 0.0),
+}
+
+# Coarse category mapping for web/src/lib/mapCoords.ts colors
+CATEGORY_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("Waypoint", ("信标", "中枢", "beacon", "nexus", "waypoint", "传送", "界碑")),
+    ("Chest", ("宝箱", "物资箱", "奇藏", "潮汐之遗", "chest", "supply", "casket", "声匣", "飞猎手")),
+    ("Echo", ("声骸", "红名", "boss", "残像", "echo", "梦魇", "角斗", "巨浪")),
+    ("Puzzle", ("解谜", "机关", "挑战", "puzzle", "challenge", "寻音", "隙声")),
+    ("Quest", ("任务", "危行", "纪闻", "quest", "见闻")),
+    ("Resource", ("采集", "矿物", "植物", "矿", "花", "草", "果", "fish", "ore", "plant", "resource")),
+]
+
+
+def fetch_bytes(url: str, timeout: int = 30) -> bytes:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "wuwa-live-map-importer/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def fetch_cached_json(url: str, cache_path: Path, refresh: bool = False) -> Any:
+    if cache_path.exists() and not refresh:
+        return json.loads(cache_path.read_text(encoding="utf-8"))
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    raw = fetch_bytes(url)
+    cache_path.write_bytes(raw)
+    return json.loads(raw.decode("utf-8"))
+
+
+def classify_category(type_name: str, description: str) -> str:
+    haystack = f"{type_name} {description}".lower()
+    for category, keywords in CATEGORY_KEYWORDS:
+        if any(kw in haystack for kw in keywords):
+            return category
+    return "Other"
+
+
+def build_filter_lookup(filter_items: dict[str, Any]) -> dict[str, str]:
+    lookup: dict[str, str] = {}
+    for group in filter_items.values():
+        if not isinstance(group, dict):
+            continue
+        for key, val in group.items():
+            if not isinstance(val, dict):
+                continue
+            en = str(val.get("en-US") or "").strip()
+            zh = str(val.get("zh-CN") or "").strip()
+            # Some entries have numeric placeholder in en-US
+            if en and en != key and not en.isdigit():
+                lookup[key] = en
+            elif zh:
+                lookup[key] = zh
+    return lookup
+
+
+def load_scene_origins(calibrations: dict[str, Any]) -> dict[int, tuple[float, float]]:
+    origins = dict(DEFAULT_SCENE_ORIGINS)
+    scenes = calibrations.get("scenes", {})
+    if isinstance(scenes, dict):
+        for entry in scenes.values():
+            if not isinstance(entry, dict) or not entry.get("passed"):
+                continue
+            state = entry.get("state")
+            tf = entry.get("coordinateTransform") or {}
+            if isinstance(state, int) and "originX" in tf and "originY" in tf:
+                origins[state] = (float(tf["originX"]), float(tf["originY"]))
+    return origins
+
+
+def download_tile(
+    url: str,
+    dest: Path,
+    min_bytes: int = IMAGERY_MIN_BYTES,
+) -> tuple[Path, str]:
+    if dest.exists():
+        size = dest.stat().st_size
+        return dest, "cached" if size >= min_bytes else "placeholder"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = fetch_bytes(url, timeout=45)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return dest, "missing"
+        return dest, f"http_{exc.code}"
+    except Exception as exc:  # noqa: BLE001
+        return dest, f"err:{exc}"
+
+    if len(data) < min_bytes:
+        # Write 0-byte marker or small placeholder so we don't re-fetch every run
+        dest.write_bytes(b"")
+        return dest, "placeholder"
+    dest.write_bytes(data)
+    return dest, "downloaded"
+
+
+def stitch_region(
+    region: dict[str, Any],
+    resource_version: str,
+    tiles_dir: Path,
+    out_image: Path,
+    workers: int = 8,
+) -> dict[str, Any]:
+    bounds = region.get("tileBounds") or region.get("untrustedPointWindow")
+    if not bounds:
+        raise RuntimeError(f"Region {region['id']} has no tileBounds.")
+
+    state = int(region["frame"])
+    min_x, max_x = int(bounds["minX"]), int(bounds["maxX"])
+    min_y, max_y = int(bounds["minY"]), int(bounds["maxY"])
+
+    tasks: list[tuple[int, int, str, Path]] = []
+    for tx in range(min_x, max_x + 1):
+        for ty in range(min_y, max_y + 1):
+            fname = f"{state}_{tx}_{ty}.png"
+            url = f"{KURO_TILE_BASE}/{resource_version}/{state}/{fname}"
+            dest = tiles_dir / str(state) / fname
+            tasks.append((tx, ty, url, dest))
+
+    stats = {"downloaded": 0, "cached": 0, "placeholder": 0, "missing": 0, "error": 0}
+    valid_tiles: list[tuple[int, int, Path]] = []
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(download_tile, url, dest): (tx, ty, dest)
+            for tx, ty, url, dest in tasks
+        }
+        for fut in as_completed(futures):
+            tx, ty, dest = futures[fut]
+            _, status = fut.result()
+            if status in stats:
+                stats[status] += 1
+            else:
+                stats["error"] += 1
+            if status in ("downloaded", "cached"):
+                valid_tiles.append((tx, ty, dest))
+
+    grid_w = max_x - min_x + 1
+    grid_h = max_y - min_y + 1
+    canvas_w = grid_w * TILE_SIZE
+    canvas_h = grid_h * TILE_SIZE
+
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (11, 16, 23, 255))
+    for tx, ty, path in valid_tiles:
+        px = (tx - min_x) * TILE_SIZE
+        py = (ty - min_y) * TILE_SIZE
+        with Image.open(path) as tile_img:
+            tile_rgba = tile_img.convert("RGBA")
+            canvas.paste(tile_rgba, (px, py), tile_rgba)
+
+    out_image.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(out_image, format="PNG")
+    return {
+        "width": canvas_w,
+        "height": canvas_h,
+        "minX": min_x,
+        "maxX": max_x,
+        "minY": min_y,
+        "maxY": max_y,
+        "validTiles": len(valid_tiles),
+        "stats": stats,
+    }
+
+
+def export_region_markers(
+    region: dict[str, Any],
+    state_items: list[dict[str, Any]],
+    origins: dict[int, tuple[float, float]],
+    filter_lookup: dict[str, str],
+    stitch_meta: dict[str, Any],
+    out_markers: Path,
+) -> int:
+    state = int(region["frame"])
+    origin_x, origin_y = origins.get(state, (0.0, 0.0))
+    min_x = int(stitch_meta["minX"])
+    min_y = int(stitch_meta["minY"])
+    width = int(stitch_meta["width"])
+    height = int(stitch_meta["height"])
+    country_id = region.get("countryId")
+
+    # For frame 8 overworld, filter markers by nearest area anchor in same country
+    # or bounding box of this region's stitched tiles.
+    exported: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for item_group in state_items:
+        type_id = str(item_group.get("id") or "")
+        raw_name = str(item_group.get("name") or type_id)
+        display_name = filter_lookup.get(type_id) or filter_lookup.get(raw_name) or raw_name
+        locs = item_group.get("location") or []
+        for loc in locs:
+            if state == 8 and country_id is not None and loc.get("countryId") != country_id:
+                continue
+            raw_x = loc.get("x")
+            raw_y = loc.get("y")
+            if raw_x is None or raw_y is None:
+                continue
+
+            game_x = (float(raw_x) - origin_x) / 100.0
+            game_y = (float(raw_y) - origin_y) / 100.0
+            px_x = (game_x / VIRTUAL_MAP_SIZE + 1.0 - min_x) * TILE_SIZE
+            px_y = (-game_y / VIRTUAL_MAP_SIZE + 1.0 - min_y) * TILE_SIZE
+
+            if not (0 <= px_x <= width and 0 <= px_y <= height):
+                continue
+
+            mid = str(loc.get("id") or f"{type_id}-{len(exported)}")
+            if mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+
+            desc = str(loc.get("description") or "").strip()
+            category = classify_category(f"{raw_name} {display_name}", desc)
+            exported.append(
+                {
+                    "id": mid,
+                    "name": display_name,
+                    "category": category,
+                    "x": round(px_x, 2),
+                    "y": round(px_y, 2),
+                    "description": desc or f"Region: {region['id']}",
+                }
+            )
+
+    out_markers.parent.mkdir(parents=True, exist_ok=True)
+    out_markers.write_text(
+        json.dumps(exported, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return len(exported)
+
+
+def activate_region(
+    region_id: str,
+    map_image: Path,
+    markers_json: Path,
+    skip_cv: bool = False,
+) -> None:
+    tiles_out = ROOT / "web/public/tiles"
+    if tiles_out.exists():
+        shutil.rmtree(tiles_out)
+    manifest = build_tile_pyramid(
+        source=map_image,
+        out_dir=tiles_out,
+        tile_size=256,
+    )
+    print(
+        f"Activated Leaflet tiles for '{region_id}': "
+        f"{manifest.width}x{manifest.height}, max_zoom={manifest.max_zoom}, "
+        f"tiles={manifest.tile_count}"
+    )
+
+    web_markers = ROOT / "web/public/markers.json"
+    shutil.copy2(markers_json, web_markers)
+    print(f"Copied markers to {web_markers}")
+
+    if not skip_cv:
+        cv_out = ROOT / "assets/cv"
+        saved = save_preprocessed_map(
+            image_path=map_image,
+            out_dir=cv_out,
+            modes=MODES,
+            params=PreprocessParams(),
+        )
+        print(f"Generated CV maps in {cv_out}: {', '.join(p.name for p in saved.values())}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Import Wuthering Waves maps and markers into local assets/.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--list", action="store_true", help="List available regions and exit")
+    parser.add_argument(
+        "--region",
+        default=None,
+        help="Comma-separated region IDs (e.g. jinzhou,blackshores) or 'all'",
+    )
+    parser.add_argument(
+        "--activate",
+        default=None,
+        help="Region ID to activate in web/public/ and assets/cv/",
+    )
+    parser.add_argument("--workers", type=int, default=8, help="Concurrent tile downloads")
+    parser.add_argument("--refresh-meta", action="store_true", help="Re-download cached JSONs")
+    parser.add_argument("--skip-cv", action="store_true", help="Skip assets/cv generation on activate")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    cache_dir = ROOT / "assets/kuro_cache"
+    maps_dir = ROOT / "assets/maps"
+
+    print("Loading Kuro/IMAO metadata...")
+    regions_data = fetch_cached_json(
+        f"{IMAO_RAW_BASE}/map-regions/regions.json",
+        cache_dir / "regions.json",
+        refresh=args.refresh_meta,
+    )
+    manifest_data = fetch_cached_json(
+        f"{IMAO_RAW_BASE}/Assets/KuroMap/manifest.json",
+        cache_dir / "manifest.json",
+        refresh=args.refresh_meta,
+    )
+    calibrations_data = fetch_cached_json(
+        f"{IMAO_RAW_BASE}/Assets/KuroMap/scene-calibrations.json",
+        cache_dir / "scene-calibrations.json",
+        refresh=args.refresh_meta,
+    )
+    filter_items_data = fetch_cached_json(
+        f"{IMAO_RAW_BASE}/Assets/KuroMap/filter-items.json",
+        cache_dir / "filter-items.json",
+        refresh=args.refresh_meta,
+    )
+
+    regions: list[dict[str, Any]] = regions_data["regions"]
+    by_id = {r["id"]: r for r in regions}
+    resource_version = str(
+        regions_data.get("generatedFrom", {}).get("kuroResourceVersion")
+        or manifest_data.get("resourceVersion")
+    )
+    origins = load_scene_origins(calibrations_data)
+    filter_lookup = build_filter_lookup(filter_items_data)
+
+    if args.list or not args.region:
+        print(f"\nAvailable regions (resourceVersion={resource_version}):")
+        for r in regions:
+            tb = r.get("tileBounds") or {}
+            cells = (
+                (int(tb["maxX"]) - int(tb["minX"]) + 1)
+                * (int(tb["maxY"]) - int(tb["minY"]) + 1)
+                if tb
+                else 0
+            )
+            print(
+                f"  {r['id']:<16} frame={r['frame']:<4} "
+                f"country={r.get('countryId')}  tiles={cells:<4} ({r['name']})"
+            )
+        return 0
+
+    if args.region == "all":
+        selected = [r["id"] for r in regions]
+    else:
+        selected = [s.strip() for s in args.region.split(",") if s.strip()]
+        for rid in selected:
+            if rid not in by_id:
+                print(f"Unknown region '{rid}'. Run --list to see valid IDs.", file=sys.stderr)
+                return 2
+
+    state_cache: dict[int, list[dict[str, Any]]] = {}
+    for rid in selected:
+        region = by_id[rid]
+        state = int(region["frame"])
+        print(f"\n=== Importing region '{rid}' (frame={state}) ===")
+
+        out_img = maps_dir / f"{rid}.png"
+        stitch_meta = stitch_region(
+            region=region,
+            resource_version=resource_version,
+            tiles_dir=cache_dir / "tiles",
+            out_image=out_img,
+            workers=args.workers,
+        )
+        print(
+            f"Stitched {out_img.name}: {stitch_meta['width']}x{stitch_meta['height']} "
+            f"({stitch_meta['validTiles']} valid tiles, stats={stitch_meta['stats']})"
+        )
+
+        if state not in state_cache:
+            state_cache[state] = fetch_cached_json(
+                f"{IMAO_RAW_BASE}/Assets/KuroMap/states/state-{state}.json",
+                cache_dir / f"state-{state}.json",
+                refresh=args.refresh_meta,
+            )
+
+        out_markers = maps_dir / f"{rid}_markers.json"
+        count = export_region_markers(
+            region=region,
+            state_items=state_cache[state],
+            origins=origins,
+            filter_lookup=filter_lookup,
+            stitch_meta=stitch_meta,
+            out_markers=out_markers,
+        )
+        print(f"Exported {count} markers -> {out_markers}")
+
+        meta_path = maps_dir / f"{rid}_meta.json"
+        meta_path.write_text(
+            json.dumps(
+                {
+                    "region": rid,
+                    "frame": state,
+                    "resourceVersion": resource_version,
+                    "markerCount": count,
+                    **stitch_meta,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+    active_id = args.activate or (selected[0] if len(selected) == 1 else None)
+    if active_id:
+        if active_id not in by_id:
+            print(f"Cannot activate unknown region '{active_id}'.", file=sys.stderr)
+            return 2
+        print(f"\n=== Activating '{active_id}' ===")
+        activate_region(
+            region_id=active_id,
+            map_image=maps_dir / f"{active_id}.png",
+            markers_json=maps_dir / f"{active_id}_markers.json",
+            skip_cv=args.skip_cv,
+        )
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
