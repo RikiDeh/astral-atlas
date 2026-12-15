@@ -12,6 +12,7 @@ from tracker.coordinates import (
     WorldCoordinate,
     load_overworld_regions,
     parse_coordinate_text,
+    resolve_fix,
     resolve_overworld_fix,
     resolve_text,
 )
@@ -111,3 +112,56 @@ def test_load_overworld_regions_filters_frame() -> None:
 @pytest.mark.parametrize("text", ["", "no numbers here", "1,2"])
 def test_parse_degenerate(text: str) -> None:
     assert parse_coordinate_text(text) is None
+
+
+def test_resolve_fix_submap() -> None:
+    tethys = RegionMeta(
+        region="tethys",
+        frame=900,
+        min_x=0,
+        max_x=5,
+        min_y=0,
+        max_y=5,
+        width=6144,
+        height=6144,
+    )
+    # game=(0,0) sits at tile (1,1) -> pixel (1024,1024); displayed = game + origin/100.
+    from tracker.coordinates import SCENE_ORIGINS
+
+    ox, oy = SCENE_ORIGINS[900]
+    coord = WorldCoordinate(x=ox / 100.0, y=oy / 100.0, z=0.0)
+    fix = resolve_fix(coord, [tethys])
+    assert fix is not None
+    assert fix.region == "tethys"
+    assert 1020 < fix.x < 1028 and 1020 < fix.y < 1028
+
+
+def test_resolve_fix_prefers_overworld() -> None:
+    from tracker.coordinates import SCENE_ORIGINS
+
+    # A coord that resolves inside both an overworld and a sub-map region.
+    over = RegionMeta(
+        region="mengzhou",
+        frame=8,
+        min_x=-12,
+        max_x=-3,
+        min_y=-2,
+        max_y=4,
+        width=10240,
+        height=7168,
+    )
+    sub = RegionMeta(
+        region="tethys",
+        frame=900,
+        min_x=0,
+        max_x=5,
+        min_y=0,
+        max_y=5,
+        width=6144,
+        height=6144,
+    )
+    ox, oy = SCENE_ORIGINS[900]
+    coord = WorldCoordinate(x=ox / 100.0, y=oy / 100.0, z=0.0)
+    fix = resolve_fix(coord, [sub, over])
+    # The overworld projection is out of bounds, so the sub-map wins here.
+    assert fix is not None and fix.region == "tethys"

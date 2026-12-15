@@ -27,6 +27,21 @@ OVERWORLD_FRAME = 8
 VIRTUAL_MAP_SIZE = 850.0
 TILE_SIZE = 1024
 
+# Per-scene origins (raw units) used by the importer's tile transform. The
+# overworld shares one origin; each sub-map (domain) has its own from the Kuro
+# scene calibrations, with the IMao defaults for scenes not in that file.
+SCENE_ORIGINS: dict[int, tuple[float, float]] = {
+    8: (2474.0, 1957.0),
+    900: (8593.004842739658, 1408.620887208053),  # Tethys
+    902: (-3.5217144866560375, -2.458652236233206),  # LowerVault
+    903: (2433.0, 9030.0),  # Avinoleum
+    905: (7437.0, 13783.0),  # Fabricatorium
+    906: (21662.081855483, 13138.6943378055),  # Lahai
+    909: (-0.4373679618184383, 0.23849610389572717),  # Darkplain
+    910: (-1.831443100381179, -1.8498374841169039),  # TimeRiftRuins
+    912: (-0.12683567584804223, -0.5113142362267098),  # MengshuTianluo
+}
+
 _COORD_RE = re.compile(
     r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)"
 )
@@ -113,15 +128,36 @@ def parse_coordinate_text(text: str) -> WorldCoordinate | None:
 
 def load_overworld_regions(maps_dir: str | Path) -> list[RegionMeta]:
     """Load every overworld (frame 8) region manifest in ``maps_dir``."""
+    return [
+        meta
+        for meta in _load_regions(maps_dir)
+        if meta.frame == OVERWORLD_FRAME and meta.region != "overworld"
+    ]
+
+
+def load_all_regions(maps_dir: str | Path) -> list[RegionMeta]:
+    """Load every region manifest except the combined 'overworld' master."""
+    return [meta for meta in _load_regions(maps_dir) if meta.region != "overworld"]
+
+
+def _load_regions(maps_dir: str | Path) -> list[RegionMeta]:
     regions: list[RegionMeta] = []
     for path in sorted(Path(maps_dir).glob("*_meta.json")):
         try:
-            meta = RegionMeta.from_file(path)
+            regions.append(RegionMeta.from_file(path))
         except (KeyError, ValueError, OSError):
             continue
-        if meta.frame == OVERWORLD_FRAME:
-            regions.append(meta)
     return regions
+
+
+def _project(
+    coord: WorldCoordinate, meta: RegionMeta, origin: tuple[float, float]
+) -> tuple[float, float]:
+    game_x = coord.x - origin[0] / 100.0
+    game_y = coord.y - origin[1] / 100.0
+    px = (game_x / VIRTUAL_MAP_SIZE + 1.0 - meta.min_x) * TILE_SIZE
+    py = (-game_y / VIRTUAL_MAP_SIZE + 1.0 - meta.min_y) * TILE_SIZE
+    return px, py
 
 
 def resolve_overworld_fix(
@@ -129,14 +165,37 @@ def resolve_overworld_fix(
     regions: list[RegionMeta],
 ) -> RegionFix | None:
     """Resolve a world coordinate to the overworld region that contains it."""
-    origin_x, origin_y = OVERWORLD_ORIGIN
-    game_x = coord.x - origin_x / 100.0
-    game_y = coord.y - origin_y / 100.0
     for meta in regions:
-        px = (game_x / VIRTUAL_MAP_SIZE + 1.0 - meta.min_x) * TILE_SIZE
-        py = (-game_y / VIRTUAL_MAP_SIZE + 1.0 - meta.min_y) * TILE_SIZE
+        px, py = _project(coord, meta, OVERWORLD_ORIGIN)
         if 0.0 <= px <= meta.width and 0.0 <= py <= meta.height:
             return RegionFix(region=meta.region, x=px, y=py, world=coord)
+    return None
+
+
+def resolve_fix(
+    coord: WorldCoordinate,
+    regions: list[RegionMeta],
+) -> RegionFix | None:
+    """Resolve a coordinate across overworld and sub-map regions.
+
+    The OCR only exposes X/Y/Z (no scene id), so we try every region with its
+    scene origin, preferring an overworld (frame 8) match. Sub-map matches are
+    best-effort and may need per-scene verification.
+    """
+    overworld: list[RegionFix] = []
+    submap: list[RegionFix] = []
+    for meta in regions:
+        origin = SCENE_ORIGINS.get(meta.frame)
+        if origin is None:
+            continue
+        px, py = _project(coord, meta, origin)
+        if 0.0 <= px <= meta.width and 0.0 <= py <= meta.height:
+            fix = RegionFix(region=meta.region, x=px, y=py, world=coord)
+            (overworld if meta.frame == OVERWORLD_FRAME else submap).append(fix)
+    if overworld:
+        return overworld[0]
+    if submap:
+        return submap[0]
     return None
 
 

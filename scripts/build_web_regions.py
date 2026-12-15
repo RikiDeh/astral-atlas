@@ -24,8 +24,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tracker.coordinates import load_overworld_regions  # noqa: E402
+from tracker.coordinates import RegionMeta, load_overworld_regions  # noqa: E402
 from tracker.tiles import build_tile_pyramid  # noqa: E402
+
+
+def _load_all_regions(maps_dir: Path) -> list[RegionMeta]:
+    regions: list[RegionMeta] = []
+    for path in sorted(maps_dir.glob("*_meta.json")):
+        try:
+            regions.append(RegionMeta.from_file(path))
+        except (KeyError, ValueError, OSError):
+            continue
+    return regions
 
 
 def build_region(region: str, maps_dir: Path, out_dir: Path) -> dict:
@@ -87,6 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "web" / "public")
     parser.add_argument("--regions", default="", help="Comma-separated region ids")
     parser.add_argument("--all-overworld", action="store_true")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Every region except the giant combined 'overworld' master",
+    )
     args = parser.parse_args(argv)
 
     out_dir: Path = args.out
@@ -94,6 +109,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.all_overworld:
         region_ids = [meta.region for meta in load_overworld_regions(args.maps_dir)]
+    elif args.all:
+        region_ids = [
+            meta.region
+            for meta in _load_all_regions(args.maps_dir)
+            if meta.region != "overworld"
+        ]
     else:
         region_ids = [part.strip() for part in args.regions.split(",") if part.strip()]
     if not region_ids:

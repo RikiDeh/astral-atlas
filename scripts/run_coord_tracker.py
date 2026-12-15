@@ -33,9 +33,9 @@ if str(ROOT) not in sys.path:
 
 from tracker.config import AppConfig  # noqa: E402
 from tracker.coordinates import (  # noqa: E402
-    load_overworld_regions,
+    load_all_regions,
     parse_coordinate_text,
-    resolve_overworld_fix,
+    resolve_fix,
 )
 from tracker.server import ServerError, TrackerServer  # noqa: E402
 
@@ -74,7 +74,7 @@ def read_fix(engine, image, regions):
     text = " ".join(entry[1] for entry in result)
     score = max(float(entry[2]) for entry in result)
     coord = parse_coordinate_text(text)
-    fix = resolve_overworld_fix(coord, regions) if coord is not None else None
+    fix = resolve_fix(coord, regions) if coord is not None else None
     return fix, text, score
 
 
@@ -101,7 +101,7 @@ async def run(args: argparse.Namespace) -> int:
         ) from None
 
     config = AppConfig.load_or_default(args.config)
-    regions = load_overworld_regions(args.maps)
+    regions = load_all_regions(args.maps)
     if not regions:
         raise SystemExit(f"no region manifests in {args.maps}")
     engine = RapidOCR()
@@ -119,9 +119,8 @@ async def run(args: argparse.Namespace) -> int:
     if server is not None:
         await server.start()
         print(f"websocket: ws://{host}:{server.port}", flush=True)
-    print(f"maps     : {len(regions)} overworld regions | fps={args.fps}", flush=True)
+    print(f"maps     : {len(regions)} regions | fps={args.fps}", flush=True)
 
-    last_state = None
     try:
         while True:
             started = time.monotonic()
@@ -154,17 +153,15 @@ async def run(args: argparse.Namespace) -> int:
             if server is not None:
                 await server.publish(payload)
 
-            if payload["state"] != last_state:
-                stamp = time.strftime("%H:%M:%S", time.localtime(timestamp))
-                if fix is not None:
-                    print(
-                        f"[{stamp}] LOCKED    {fix.region} "
-                        f"x={fix.x:.0f} y={fix.y:.0f} conf={score:.2f} | {text}",
-                        flush=True,
-                    )
-                else:
-                    print(f"[{stamp}] SEARCHING | {text!r}", flush=True)
-                last_state = payload["state"]
+            stamp = time.strftime("%H:%M:%S", time.localtime(timestamp))
+            if fix is not None:
+                print(
+                    f"[{stamp}] LOCKED    {fix.region} "
+                    f"x={fix.x:.0f} y={fix.y:.0f} conf={score:.2f}",
+                    flush=True,
+                )
+            else:
+                print(f"[{stamp}] SEARCHING | {text!r}", flush=True)
 
             if args.once or (args.image is not None and args.duration is None):
                 break
