@@ -75,3 +75,38 @@ def test_x_sign_flip_is_also_held() -> None:
     assert gate.offer(_c(-6996, -733), 0.0) == LOCKED
     assert gate.offer(_c(6996, -733), 0.5) == PAUSED
     assert gate.coord == _c(-6996, -733)
+
+
+def test_single_far_spike_never_moves_the_dot() -> None:
+    """A dropped digit (-153 -> -453) must not drag the dot, even repeated."""
+    from tracker.coordinates import WorldCoordinate as C
+
+    gate = FixGate()
+    gate.offer(C(-153.0, -138.0, 0.0), 0.0)
+    assert gate.offer(C(-153.0, -138.0, 0.0), 0.5) == LOCKED
+    assert gate.offer(C(-453.0, -138.0, 0.0), 1.0) == PAUSED
+    assert gate.coord.x == -153.0
+    assert gate.offer(C(-153.0, -138.0, 0.0), 1.5) == LOCKED
+
+
+def test_sustained_movement_still_locks() -> None:
+    from tracker.coordinates import WorldCoordinate as C
+
+    gate = FixGate()
+    gate.offer(C(0.0, 0.0, 0.0), 0.0)
+    gate.offer(C(0.0, 0.0, 0.0), 0.5)
+    states = [gate.offer(C(200.0 * (i + 1), 0.0, 0.0), 1.0 + i * 0.5) for i in range(5)]
+    assert LOCKED in states
+    assert gate.coord.x == 1000.0
+
+
+def test_teleport_relocks_after_the_hold_window() -> None:
+    from tracker.coordinates import WorldCoordinate as C
+
+    gate = FixGate()
+    gate.offer(C(0.0, 0.0, 0.0), 0.0)
+    gate.offer(C(0.0, 0.0, 0.0), 0.5)
+    for i in range(5):
+        gate.offer(C(5000.0, 5000.0, 0.0), 1.0 + i * 2.0)
+    assert gate.coord is not None
+    assert gate.coord.x == 5000.0

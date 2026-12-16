@@ -35,10 +35,19 @@ class FixGate:
 
     coord: WorldCoordinate | None = None
     last_accept: float = 0.0
+    # A read that is far from the lock but not a clean mirror (a dropped
+    # digit turns -153 into -453, or -438) must repeat before it moves the dot.
+    jump_tolerance: float = 25.0
+    jump_confirm_frames: int = 3
+    # Consecutive far reads closer than this to each other form one move
+    # (sprinting / flying); an OCR spike returns to the lock next frame.
+    jump_chain: float = 300.0
     _pending: WorldCoordinate | None = field(default=None, repr=False)
     _pending_count: int = 0
     _mirror_coord: WorldCoordinate | None = field(default=None, repr=False)
     _mirror_streak: int = 0
+    _jump_coord: WorldCoordinate | None = field(default=None, repr=False)
+    _jump_streak: int = 0
 
     def reset(self) -> None:
         self.coord = None
@@ -47,6 +56,8 @@ class FixGate:
         self._pending_count = 0
         self._mirror_coord = None
         self._mirror_streak = 0
+        self._jump_coord = None
+        self._jump_streak = 0
 
     def offer(self, coord: WorldCoordinate | None, now: float) -> str:
         """Feed one candidate and return ``LOCKED``/``PAUSED``/``SEARCHING``."""
@@ -90,16 +101,45 @@ class FixGate:
         self._mirror_streak = 0
         self._mirror_coord = None
 
-        if mirror_confirmed or math.dist(_xy(coord), _xy(self.coord)) <= self.max_jump:
+        distance = math.dist(_xy(coord), _xy(self.coord))
+        if not mirror_confirmed and distance > self.max_jump:
+            if now - self.last_accept > self.hold_seconds:
+                # A real teleport / fast travel: drop the old lock and re-confirm.
+                self.reset()
+                return self.offer(coord, now)
+            return PAUSED
+
+        if not mirror_confirmed and distance > self.jump_tolerance:
+            # Could be a fast sprint or a corrupted digit; only move once the
+            # far reads keep coming and stay mutually consistent. One OCR slip
+            # never drags the dot, while continuous movement still locks.
+            if (
+                self._jump_coord is not None
+                and math.dist(_xy(coord), _xy(self._jump_coord)) <= self.jump_chain
+            ):
+                self._jump_streak += 1
+            else:
+                self._jump_streak = 1
+            self._jump_coord = coord
+            needed = self.jump_confirm_frames
+            if now - self.last_accept > self.hold_seconds:
+                # The dot has not moved for a while, so this is a teleport or a
+                # long sprint: two consistent reads are enough.
+                needed = 2
+            if self._jump_streak < needed:
+                self.last_accept = now
+                return PAUSED
+            # Confirmed movement: keep the chain alive for the next frame so a
+            # continuous sprint does not stall again after every accepted fix.
             self.coord = coord
             self.last_accept = now
             return LOCKED
+        self._jump_coord = None
+        self._jump_streak = 0
 
-        if now - self.last_accept > self.hold_seconds:
-            # A real teleport / fast travel: drop the old lock and re-confirm.
-            self.reset()
-            return self.offer(coord, now)
-        return PAUSED
+        self.coord = coord
+        self.last_accept = now
+        return LOCKED
 
 
 def _is_mirror(
