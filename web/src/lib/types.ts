@@ -11,9 +11,20 @@ export interface TrackerMatch {
   y: number;
 }
 
+/** Raw X/Y/Z readout from the in-game HUD (world units, not map pixels). */
+export interface TrackerWorld {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface TrackerPayload {
+  /** Map pixel on the resolved region image. */
   x: number | null;
+  /** Map pixel on the resolved region image. */
   y: number | null;
+  /** The numbers the player sees in the HUD, kept for display. */
+  world?: TrackerWorld | null;
   confidence: number;
   state: TrackState;
   timestamp: number;

@@ -240,8 +240,9 @@ function createTrackerProcess() {
     startedAt = Date.now();
     external = false;
 
+    let proc;
     try {
-      child = spawn(python, args, {
+      proc = spawn(python, args, {
         cwd: REPO_ROOT,
         env: { ...process.env, PYTHONUNBUFFERED: "1" },
         stdio: ["ignore", "pipe", "pipe"],
@@ -252,21 +253,26 @@ function createTrackerProcess() {
       detail = error instanceof Error ? error.message : String(error);
       return { ok: false, error: detail };
     }
+    child = proc;
 
     revealSharePicker();
 
-    child.stdout?.on("data", ingest);
-    child.stderr?.on("data", ingest);
-    child.on("error", (error) => {
+    proc.stdout?.on("data", ingest);
+    proc.stderr?.on("data", ingest);
+    proc.on("error", (error) => {
+      pushLine(`tracker error: ${error.message}`);
+      if (child !== proc) return;
       phase = "error";
       detail = error.message;
-      pushLine(`tracker error: ${error.message}`);
     });
-    child.on("exit", (code, signal) => {
-      const wasStopping = stopping;
+    proc.on("exit", (code, signal) => {
       pushLine(
         `[tracker] proses berhenti (code=${code ?? "-"}, signal=${signal ?? "-"})`,
       );
+      // A quick Stop -> Start can leave the previous process exiting late; it
+      // must not clear the handle or phase of the replacement process.
+      if (child !== proc) return;
+      const wasStopping = stopping;
       child = null;
       stopping = false;
       lastExit = { code, signal, at: Date.now() };
@@ -282,15 +288,15 @@ function createTrackerProcess() {
   };
 
   const stop = () => {
-    if (child === null) return { ok: true };
+    const target = child;
+    if (target === null) return { ok: true };
     stopping = true;
     phase = "stopping";
     detail = "Menghentikan tracker…";
-    child.kill("SIGTERM");
+    target.kill("SIGTERM");
     const timer = setTimeout(() => {
-      if (child !== null && child.exitCode === null) {
-        child.kill("SIGKILL");
-      }
+      // Kill the exact process we asked to stop, never a newer replacement.
+      if (target.exitCode === null) target.kill("SIGKILL");
     }, 5000);
     timer.unref?.();
     return { ok: true };

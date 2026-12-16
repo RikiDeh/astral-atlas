@@ -2,8 +2,9 @@
 """Live tracker driven by OCR of the in-game coordinate readout.
 
 Reads the ``X,Y,Z`` number at the bottom-left and streams
-``{x, y, confidence, state, timestamp, region}`` over the WebSocket, mapped onto
-the clean region tiles.
+``{x, y, world, confidence, state, timestamp, region, matches}`` over the
+WebSocket. ``world`` is the raw HUD readout (what the player sees), while
+``x``/``y`` are the resolved pixel position on the clean region tiles.
 
 Capture backends:
 
@@ -41,6 +42,7 @@ if str(ROOT) not in sys.path:
 from tracker.config import AppConfig  # noqa: E402
 from tracker.coordinates import (  # noqa: E402
     RegionFix,
+    WorldCoordinate,
     load_all_regions,
     resolve_matches,
 )
@@ -222,6 +224,7 @@ async def run(args: argparse.Namespace) -> int:
     gate = FixGate(confirm_frames=1 if (args.once or args.image is not None) else 2)
     last_fix: RegionFix | None = None
     last_matches: list[RegionFix] = []
+    last_coord: WorldCoordinate | None = None
     failures = 0
     dumps = 0
     if args.dump_dir is not None:
@@ -284,6 +287,7 @@ async def run(args: argparse.Namespace) -> int:
                     fix = matches[0]
                     last_fix = fix
                     last_matches = matches
+                    last_coord = gate.coord
             elif state == PAUSED:
                 fix = last_fix
                 matches = last_matches
@@ -294,10 +298,22 @@ async def run(args: argparse.Namespace) -> int:
                     for item in items
                 ]
 
+            def world_payload(
+                coord: WorldCoordinate | None,
+            ) -> dict[str, float] | None:
+                if coord is None:
+                    return None
+                return {
+                    "x": round(coord.x, 1),
+                    "y": round(coord.y, 1),
+                    "z": round(coord.z, 1),
+                }
+
             if state == LOCKED and fix is not None:
                 payload = {
                     "x": round(fix.x, 1),
                     "y": round(fix.y, 1),
+                    "world": world_payload(last_coord),
                     "confidence": round(min(1.0, result.confidence), 3)
                     if result is not None
                     else 0.0,
@@ -310,6 +326,7 @@ async def run(args: argparse.Namespace) -> int:
                 payload = {
                     "x": round(last_fix.x, 1),
                     "y": round(last_fix.y, 1),
+                    "world": world_payload(last_coord),
                     "confidence": 0.0,
                     "state": PAUSED,
                     "timestamp": timestamp,
@@ -320,6 +337,7 @@ async def run(args: argparse.Namespace) -> int:
                 payload = {
                     "x": None,
                     "y": None,
+                    "world": None,
                     "confidence": 0.0,
                     "state": SEARCHING,
                     "timestamp": timestamp,

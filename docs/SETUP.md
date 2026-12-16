@@ -486,6 +486,9 @@ Opsi penting:
 - Proyeksi memakai grid tile Kuro yang sama dengan importer marker:
   `px = (x/850 + 1 - min_tile_x) * 1024`,
   `py = (max_tile_y + y/850) * 1024`.
+- Panel Signal menampilkan **East/South dari HUD** (angka yang sama dengan
+  in-game), bukan piksel peta. Payload WebSocket menyimpan keduanya: `world`
+  berisi bacaan HUD, sedangkan `x`/`y` adalah piksel untuk menempatkan dot.
 - Payload WebSocket menyertakan `matches` (semua region yang memuat koordinat).
   Ini penting karena koordinat layered map seperti Lahai Roi (frame 906)
   tumpang tindih dengan Frostlands Surface (frame 8): UI memakai match pada

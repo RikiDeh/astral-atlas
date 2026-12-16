@@ -5,6 +5,7 @@ import type {
   TrackerMatch,
   TrackerPayload,
   TrackerSnapshot,
+  TrackerWorld,
 } from "../lib/types";
 import { TRACK_STATES } from "../lib/types";
 
@@ -46,9 +47,24 @@ function parsePayload(raw: string): TrackerPayload | null {
         }
       }
     }
+    let world: TrackerWorld | null = null;
+    if (typeof data.world === "object" && data.world !== null) {
+      const record = data.world as Record<string, unknown>;
+      if (
+        typeof record.x === "number" &&
+        Number.isFinite(record.x) &&
+        typeof record.y === "number" &&
+        Number.isFinite(record.y) &&
+        typeof record.z === "number" &&
+        Number.isFinite(record.z)
+      ) {
+        world = { x: record.x, y: record.y, z: record.z };
+      }
+    }
     return {
       x,
       y,
+      world,
       confidence: data.confidence,
       state: data.state,
       timestamp: data.timestamp,

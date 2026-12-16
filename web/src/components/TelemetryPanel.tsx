@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import { formatAge, roundCoord } from "../lib/mapCoords";
 import type { TrackerControl as TrackerControlState } from "../hooks/useTrackerControl";
-import type { ConnectionStatus, TrackState } from "../lib/types";
+import type {
+  ConnectionStatus,
+  TrackState,
+  TrackerWorld,
+} from "../lib/types";
 import { StatusBadge } from "./StatusBadge";
 import { TrackerControl } from "./TrackerControl";
 
@@ -9,6 +13,7 @@ interface TelemetryPanelProps {
   state: TrackState;
   confidence: number;
   position: { x: number; y: number } | null;
+  world: TrackerWorld | null;
   receivedAt: number | null;
   follow: boolean;
   onToggleFollow: () => void;
@@ -27,6 +32,7 @@ export function TelemetryPanel({
   state,
   confidence,
   position,
+  world,
   receivedAt,
   follow,
   onToggleFollow,
@@ -64,14 +70,14 @@ export function TelemetryPanel({
         </div>
       </div>
 
-      <dl className="coordinates">
+      <dl className="coordinates" title="In-game HUD coordinate">
         <div>
           <dt>East</dt>
-          <dd>{roundCoord(position?.x)}</dd>
+          <dd>{roundCoord(world?.x ?? position?.x)}</dd>
         </div>
         <div>
           <dt>South</dt>
-          <dd>{roundCoord(position?.y)}</dd>
+          <dd>{roundCoord(world?.y ?? position?.y)}</dd>
         </div>
         <div>
           <dt>Packet</dt>

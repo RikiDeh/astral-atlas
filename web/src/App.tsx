@@ -404,6 +404,7 @@ export default function App() {
             state={state}
             confidence={confidence}
             position={position}
+            world={payload?.world ?? null}
             receivedAt={payload?.receivedAt ?? null}
             follow={follow}
             onToggleFollow={() => setFollow((value) => !value)}

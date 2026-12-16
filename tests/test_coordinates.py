@@ -81,6 +81,14 @@ def test_screenshot_huaxu_anchor() -> None:
     assert distance_px < 100  # ~52 game units at 1.205 px/unit
 
 
+def test_roysurface_hud_example_maps_to_ui_pixels() -> None:
+    # HUD -1060,-5495,501 on Frostlands Surface (tile X -4..2, tile Y 4..13)
+    # landed at pixel (3843.0, 6692.1) in the UI.
+    px, py = game_to_pixel(-1060.0, -5495.0, min_tile_x=-4, max_tile_y=13)
+    assert round(px, 1) == 3843.0
+    assert round(py, 1) == 6692.1
+
+
 def test_game_to_pixel_matches_kuro_tile_grid() -> None:
     # 850 world units = 1024 px; tile X = floor(x/850 + 1); tile Y is north-up.
     assert game_to_pixel(0.0, 0.0, min_tile_x=0, max_tile_y=0) == (1024.0, 0.0)

@@ -107,6 +107,8 @@ tetap jalan saat pindah workspace.
 - Tombol peta: **Fit map** dan **Center me** (plus zoom), pemilih peta
   berkelompok, panel marker memakai istilah *found* yang konsisten, dan dot
   pemain didesain ulang (bead + reticle + pulse).
+- Panel Signal menampilkan **East/South persis seperti HUD**; posisi dot tetap
+  dihitung dengan proyeksi tile Kuro.
 - Troubleshooting lengkap: `docs/SETUP.md` bagian **Live map koordinat**.
 
 ## Struktur Project
