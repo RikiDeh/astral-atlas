@@ -191,8 +191,6 @@ class FixGate:
             self.reset()
             return self.offer(coord, now)
         return PAUSED
-
-
 def _is_mirror(
     coord: WorldCoordinate, reference: WorldCoordinate, tolerance: float
 ) -> bool:

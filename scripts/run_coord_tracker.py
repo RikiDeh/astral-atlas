@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -303,6 +304,8 @@ async def run(args: argparse.Namespace) -> int:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        last_band: np.ndarray | None = None
+        last_band_read = None
         while True:
             started = time.monotonic()
             timestamp = time.time()
@@ -331,6 +334,22 @@ async def run(args: argparse.Namespace) -> int:
             except Exception as exc:  # noqa: BLE001 - keep tracking through hiccups
                 result, frame, full = None, None, None
                 print(f"  capture error: {exc}", flush=True)
+
+            # The same pixels cannot hold a different coordinate. When the game
+            # is static (standing still, menu open) the band is byte-identical
+            # between frames, yet the model occasionally flips a digit; reuse
+            # the previous read instead of trusting that flip.
+            if frame is not None:
+                if (
+                    last_band is not None
+                    and last_band.shape == frame.shape
+                    and last_band_read is not None
+                    and np.array_equal(last_band, frame)
+                ):
+                    result = last_band_read
+                else:
+                    last_band = frame.copy()
+                    last_band_read = result
 
             coord = result.coord if result is not None else None
             if coord is None:
