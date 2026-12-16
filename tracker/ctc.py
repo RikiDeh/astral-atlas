@@ -236,35 +236,52 @@ class CtcReader:
         top, strip, crop_w = self._box
         y0 = top - origin[1]
         x0 = -origin[0]
-        if y0 < 0 or y0 + strip > band_bgr.shape[0] or x0 < 0:
+        if y0 < 0 or x0 < 0 or y0 + strip > band_bgr.shape[0]:
             return BandRead(None, "", "", 0.0)
-        crop = band_bgr[y0 : y0 + strip, x0 : x0 + crop_w]
 
+        # The nominal box comes from a reference layout; the game's UI scale
+        # and the chat line above the readout can shift the text by a few
+        # pixels. Try the nominal crop first, then nearby offsets, and keep the
+        # first parseable read with the highest confidence. The model is ~1 ms
+        # per pass, so five extra crops are still cheap at 2 fps.
         best: tuple[str, float, tuple[int, int]] | None = None
+        best_offset: tuple[str, float, tuple[int, int]] | None = None
         last_text, last_prob = "", 0.0
-        for channel, enhanced in (
-            ("gray", False),
-            ("min", False),
-            ("gray", True),
-            ("min", True),
-        ):
-            prepared = prepare_input(
-                channel_view(crop, channel),
-                interp=cv2.INTER_CUBIC if enhanced else cv2.INTER_LINEAR,
-            )
-            if enhanced:
-                prepared = enhance_lab(prepared)
-            text, prob = decode_ctc(self._run(prepared))
-            last_text, last_prob = text, prob
-            pair = parse_readout(text)
-            if pair is None:
+        for shift in (0, -2, 2, -4, 4):
+            y = y0 + shift
+            if y < 0 or y + strip > band_bgr.shape[0]:
                 continue
-            if prob >= MIN_CONFIDENCE:
-                coord = WorldCoordinate(float(pair[0]), float(pair[1]), 0.0)
-                return BandRead(coord, text, "", prob)
-            if best is None or prob > best[1]:
-                best = (text, prob, pair)
+            crop = band_bgr[y : y + strip, x0 : x0 + crop_w]
+            for channel, enhanced in (
+                ("gray", False),
+                ("min", False),
+                ("gray", True),
+                ("min", True),
+            ):
+                prepared = prepare_input(
+                    channel_view(crop, channel),
+                    interp=cv2.INTER_CUBIC if enhanced else cv2.INTER_LINEAR,
+                )
+                if enhanced:
+                    prepared = enhance_lab(prepared)
+                text, prob = decode_ctc(self._run(prepared))
+                last_text, last_prob = text, prob
+                pair = parse_readout(text)
+                if pair is None:
+                    continue
+                if prob >= MIN_CONFIDENCE:
+                    if best_offset is None or prob > best_offset[1]:
+                        best_offset = (text, prob, pair)
+                    continue
+                if best is None or prob > best[1]:
+                    best = (text, prob, pair)
+            if best_offset is not None and best_offset[1] >= 0.99:
+                # A near-perfect read on this offset; no need to scan further.
+                break
 
+        if best_offset is not None:
+            coord = WorldCoordinate(float(best_offset[2][0]), float(best_offset[2][1]), 0.0)
+            return BandRead(coord, best_offset[0], "", best_offset[1])
         if best is not None and best[1] >= MIN_FALLBACK_CONFIDENCE:
             coord = WorldCoordinate(float(best[2][0]), float(best[2][1]), 0.0)
             return BandRead(coord, best[0], "", best[1])

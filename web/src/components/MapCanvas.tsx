@@ -61,6 +61,12 @@ interface MapCanvasProps {
   onManualPan: () => void;
   onEnableFollow: () => void;
   onTileError: () => void;
+  /** Map-pixel correction per map, applied to the live dot. */
+  dotOffsets: Record<string, { x: number; y: number }>;
+  activeMapId: string | null;
+  /** Shift the active map's dot offset by ``dx``/``dy`` map pixels. */
+  onNudgeDot: (dx: number, dy: number) => void;
+  onResetDot: () => void;
 }
 
 function liveIcon(state: TrackState): L.DivIcon {
@@ -94,6 +100,10 @@ export function MapCanvas({
   onManualPan,
   onEnableFollow,
   onTileError,
+  dotOffsets,
+  activeMapId,
+  onNudgeDot,
+  onResetDot,
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const readoutRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +135,13 @@ export function MapCanvas({
   selectedRef.current = selectedId;
   const markersRef = useRef(markers);
   markersRef.current = markers;
+  // The dot offset nudges from the UI; keep the latest without remounting.
+  const dotOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  dotOffsetRef.current = activeMapId
+    ? dotOffsets[activeMapId] ?? { x: 0, y: 0 }
+    : { x: 0, y: 0 };
+  const positionRef = useRef(position);
+  positionRef.current = position;
 
   const applyMarkerSprite = useCallback((marker: SpriteCircleMarker, id: string, category: string) => {
     const sprites: SpriteSet = getCategorySprites(category, () => {
@@ -302,7 +319,10 @@ export function MapCanvas({
       return;
     }
 
-    const target = L.latLng(toLatLng(position.x, position.y));
+    const offset = dotOffsetRef.current;
+    const target = L.latLng(
+      toLatLng(position.x + offset.x, position.y + offset.y),
+    );
     let marker = liveMarkerRef.current;
     if (marker === null) {
       marker = L.marker(target, {
@@ -324,7 +344,9 @@ export function MapCanvas({
 
     if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
     const started = performance.now();
-    const duration = 260;
+    // Fixes arrive at ~2 fps; a long animation spends most of its time
+    // catching up and makes the dot trail the player by several metres.
+    const duration = 130;
     const step = (now: number) => {
       const t = Math.min(1, (now - started) / duration);
       const eased = 1 - (1 - t) ** 3;
@@ -339,6 +361,18 @@ export function MapCanvas({
     animationRef.current = requestAnimationFrame(step);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [position?.x, position?.y, mapVersion]);
+
+  // A nudge only shifts the dot, so move the marker without re-running the
+  // whole position effect (which would treat it as a jump).
+  useEffect(() => {
+    const marker = liveMarkerRef.current;
+    const current = positionRef.current;
+    if (!marker || !current) return;
+    const offset = activeMapId
+      ? dotOffsets[activeMapId] ?? { x: 0, y: 0 }
+      : { x: 0, y: 0 };
+    marker.setLatLng(toLatLng(current.x + offset.x, current.y + offset.y));
+  }, [dotOffsets, activeMapId]);
 
   useEffect(() => {
     const marker = liveMarkerRef.current;
@@ -386,7 +420,7 @@ export function MapCanvas({
     }
     map.panTo(target, {
       animate: true,
-      duration: 0.45,
+      duration: 0.25,
       easeLinearity: 0.25,
     });
   }, [follow, position?.x, position?.y, mapVersion]);
@@ -549,6 +583,30 @@ export function MapCanvas({
           </svg>
           <span>{follow && position !== null ? "Following" : "Center me"}</span>
         </button>
+        <span className="map-controls__divider" aria-hidden="true" />
+        <div
+          className="map-controls__nudge"
+          role="group"
+          aria-label="Fine-tune the live dot"
+          title="Shift the live dot if it does not sit on your character (saved per map)"
+        >
+          <span className="map-controls__nudge-label">Dot</span>
+          <button type="button" onClick={() => onNudgeDot(0, -8)} aria-label="Nudge dot up" title="Nudge dot up">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+          </button>
+          <button type="button" onClick={() => onNudgeDot(0, 8)} aria-label="Nudge dot down" title="Nudge dot down">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6" /></svg>
+          </button>
+          <button type="button" onClick={() => onNudgeDot(-8, 0)} aria-label="Nudge dot left" title="Nudge dot left">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
+          </button>
+          <button type="button" onClick={() => onNudgeDot(8, 0)} aria-label="Nudge dot right" title="Nudge dot right">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
+          </button>
+          <button type="button" onClick={onResetDot} aria-label="Reset dot offset" title="Reset dot offset for this map">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.4-5.3M5 4.5V9h4.5" /></svg>
+          </button>
+        </div>
       </div>
     </div>
   );

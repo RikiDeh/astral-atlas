@@ -739,6 +739,31 @@ time {
   color: #c9fff2;
 }
 
+.map-controls__nudge {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.map-controls__nudge-label {
+  padding: 0 6px 0 8px;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted-deep);
+}
+
+.map-controls__nudge button {
+  min-width: 28px;
+  height: 30px;
+  padding: 0;
+}
+
+.map-controls__nudge button svg {
+  width: 13px;
+  height: 13px;
+}
+
 .map-readout {
   position: absolute;
   z-index: 800;

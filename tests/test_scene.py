@@ -10,6 +10,8 @@ from tracker.scene import (
     LayeredSceneDetector,
     SceneLock,
     SceneScore,
+    edge_share,
+    edge_signature,
     minimap_box,
     minimap_crop,
     palette_signature,
@@ -20,11 +22,22 @@ TILE = 1024
 
 
 def _solid_tile(color: tuple[int, int, int]) -> np.ndarray:
-    """A 1024x1024 RGBA tile filled with one BGR colour."""
+    """A 1024x1024 RGBA tile filled with one BGR colour and light texture.
+
+    Real map tiles always carry structure (coastlines, paths, relief). A flat
+    fill would be rejected by the detector as uninformative, so the fixture
+    adds a deterministic pattern on top of the base colour.
+    """
+    rng = np.random.default_rng(sum(color) % 9973)
+    base = np.zeros((TILE, TILE, 3), dtype=np.uint8)
+    base[:, :] = color
+    noise = rng.normal(0.0, 14.0, (TILE, TILE, 1))
+    base = np.clip(base.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+    for step in range(64, TILE, 160):
+        cv2.line(base, (step, 0), (step - 90, TILE - 1), (250, 250, 250), 6)
+        cv2.circle(base, (step, step), 40, (20, 20, 20), 4)
     tile = np.zeros((TILE, TILE, 4), dtype=np.uint8)
-    tile[:, :, 0] = color[0]
-    tile[:, :, 1] = color[1]
-    tile[:, :, 2] = color[2]
+    tile[:, :, :3] = base
     tile[:, :, 3] = 255
     return tile
 
@@ -181,3 +194,42 @@ def test_detector_skips_candidates_without_tiles(tmp_path) -> None:
     assert scores == []
 
     assert not LayeredSceneDetector(tmp_path / "absent").available
+
+
+def _textured(color: tuple[int, int, int], size: int = 158) -> np.ndarray:
+    tile = _solid_tile(color)
+    return cv2.resize(tile[:, :, :3], (size, size), interpolation=cv2.INTER_AREA)
+
+
+def test_edge_signature_separates_flat_from_textured() -> None:
+    mask = np.ones((64, 64), dtype=bool)
+    flat = np.full((64, 64, 3), 90, dtype=np.uint8)
+    assert edge_share(flat, mask) == 0.0
+    textured = _textured((90, 120, 60), 64)
+    assert edge_share(textured, mask) > 0.0
+
+    assert edge_signature(flat, mask) is None
+    edges = edge_signature(textured, mask)
+    assert edges is not None
+    assert abs(float(edges.sum()) - 1.0) < 1e-4
+
+
+def test_detector_drops_flat_candidates(tmp_path) -> None:
+    tiles = tmp_path / "tiles"
+    _write_map(tiles, 906, (60, 140, 48))
+    detector = LayeredSceneDetector(tiles, scale=2)
+    minimap = _textured((60, 140, 48))
+    assert detector.score(minimap, [(_meta("lahai", 906), 500.0, 500.0)])
+    assert detector.score(minimap, [(_meta("missing", 8), 500.0, 500.0)]) == []
+
+
+def test_edge_tiebreak_keeps_colour_winner_when_clear(tmp_path) -> None:
+    tiles = tmp_path / "tiles"
+    _write_map(tiles, 906, (60, 140, 48))
+    _write_map(tiles, 8, (240, 242, 245))
+    detector = LayeredSceneDetector(tiles, scale=2)
+    minimap = _textured((60, 140, 48))
+    scores = detector.score(
+        minimap, [(_meta("lahai", 906), 500.0, 500.0), (_meta("roysurface", 8), 500.0, 500.0)]
+    )
+    assert [s.region for s in scores] == ["lahai", "roysurface"]

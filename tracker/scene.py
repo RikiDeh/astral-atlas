@@ -156,6 +156,52 @@ def signature_distance(left: np.ndarray, right: np.ndarray) -> float:
     return float(0.5 * np.abs(left - right).sum())
 
 
+EDGE_BINS = 16
+MIN_EDGE_SHARE = 0.02
+# Two candidates closer than this in colour distance are re-ranked by edges.
+TIE_MARGIN = 0.03
+
+
+def edge_signature(patch: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
+    """Normalised histogram of gradient magnitudes and orientations.
+
+    Colour alone cannot separate two layered maps with a similar palette
+    (Avinoleum and Fabricatorium are both pale stone), while their coastlines,
+    paths and cliffs differ. Gradients are scale-invariant after normalisation
+    and ignore the minimap's hue overlay.
+    """
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) if patch.ndim == 3 else patch
+    if gray.size == 0 or mask.sum() < 16:
+        return None
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    magnitude = cv2.magnitude(gx, gy)
+    valid = mask & np.isfinite(magnitude)
+    if not valid.any():
+        return None
+    magnitude = magnitude[valid]
+    angle = (np.degrees(np.arctan2(gy, gx)) % 180.0)[valid]
+    weights = np.clip(magnitude, 0, np.percentile(magnitude, 99) or 1.0)
+    histogram = np.histogram(
+        angle, bins=EDGE_BINS, range=(0.0, 180.0), weights=weights
+    )[0].astype(np.float32)
+    total = float(histogram.sum())
+    if total <= 0.0:
+        return None
+    return histogram / total
+
+
+def edge_share(patch: np.ndarray, mask: np.ndarray) -> float:
+    """Fraction of the patch with meaningful texture (0 = flat colour)."""
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) if patch.ndim == 3 else patch
+    if gray.size == 0 or mask.sum() == 0:
+        return 0.0
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    magnitude = cv2.magnitude(gx, gy)
+    return float((magnitude[mask] > 24.0).mean())
+
+
 class TileSampler:
     """Crop map patches straight from Kuro's tile cache, with a small LRU."""
 
@@ -275,19 +321,30 @@ class LayeredSceneDetector:
         minimap: np.ndarray,
         candidates: list[tuple[RegionMeta, float, float]],
     ) -> list[SceneScore]:
-        """Rank ``(meta, px, py)`` candidates by palette distance (best first)."""
+        """Rank ``(meta, px, py)`` candidates by how well their art matches.
+
+        Colour (hue distribution) is the primary signal because it survives the
+        minimap's rotation, zoom and translucent overlay; it ranked every
+        confidently-separated pair correctly in testing. Edge structure is only
+        a tie-breaker when two candidates have nearly the same colour distance,
+        which is exactly the case colour alone cannot decide. Candidates whose
+        patch is flat are dropped: a solid-colour region would otherwise win
+        every comparison with distance 0.
+        """
         if minimap.size == 0 or not candidates:
             return []
-        mask = disc_mask(minimap.shape[0])
         if minimap.shape[0] != minimap.shape[1]:
             return []
+        mask = disc_mask(minimap.shape[0])
         target = palette_signature(minimap, mask)
         if target is None:
             return []
+        target_edges = edge_signature(minimap, mask)
 
-        results: list[SceneScore] = []
+        results: list[tuple[SceneScore, float]] = []
         for meta, px, py in candidates:
             distances: list[float] = []
+            edge_distances: list[float] = []
             for radius in self.radii:
                 sampled = self.sampler.sample(meta, px, py, radius)
                 if sampled is None:
@@ -296,13 +353,27 @@ class LayeredSceneDetector:
                 signature = palette_signature(patch, valid)
                 if signature is None:
                     continue
+                if edge_share(patch, valid) < MIN_EDGE_SHARE:
+                    # Flat imagery tells us nothing about the scene.
+                    continue
                 distances.append(signature_distance(target, signature))
-            if distances:
-                results.append(
-                    SceneScore(region=meta.region, distance=float(np.mean(distances)))
-                )
-        results.sort(key=lambda score: score.distance)
-        return results
+                if target_edges is not None:
+                    edges = edge_signature(patch, valid)
+                    if edges is not None:
+                        edge_distances.append(signature_distance(target_edges, edges))
+            if not distances:
+                continue
+            colour = float(np.mean(distances))
+            edge = float(np.mean(edge_distances)) if edge_distances else 1.0
+            results.append((SceneScore(region=meta.region, distance=colour), edge))
+
+        results.sort(key=lambda item: item[0].distance)
+        ordered = [item[0] for item in results]
+        if len(results) >= 2 and ordered[1].distance - ordered[0].distance < TIE_MARGIN:
+            head = results[:2]
+            head.sort(key=lambda item: (item[1], item[0].distance))
+            ordered[:2] = [item[0] for item in head]
+        return ordered
 
 
 class SceneLock:

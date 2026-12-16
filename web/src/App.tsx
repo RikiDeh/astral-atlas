@@ -8,6 +8,7 @@ import { useCollected } from "./hooks/useCollected";
 import { useTrackerControl } from "./hooks/useTrackerControl";
 import { useTrackerSocket } from "./hooks/useTrackerSocket";
 import { categoryColor, defaultWsUrl } from "./lib/mapCoords";
+import { loadAllDotOffsets, saveDotOffset } from "./lib/dotOffset";
 import {
   loadManifest,
   loadMarkers,
@@ -106,6 +107,36 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focus, setFocus] = useState<MapFocus | null>(null);
   const [mobilePanel, setMobilePanel] = useState<"none" | "signal" | "index">("none");
+  // Per-map correction for the live dot (saved in localStorage).
+  const [dotOffsets, setDotOffsets] = useState<Record<string, { x: number; y: number }>>(
+    loadAllDotOffsets,
+  );
+
+  const nudgeDot = useCallback(
+    (dx: number, dy: number) => {
+      if (!activeRegionId) return;
+      setDotOffsets((previous) => {
+        const current = previous[activeRegionId] ?? { x: 0, y: 0 };
+        const next = {
+          ...previous,
+          [activeRegionId]: { x: current.x + dx, y: current.y + dy },
+        };
+        saveDotOffset(activeRegionId, next[activeRegionId]);
+        return next;
+      });
+    },
+    [activeRegionId],
+  );
+
+  const resetDot = useCallback(() => {
+    if (!activeRegionId) return;
+    setDotOffsets((previous) => {
+      const next = { ...previous };
+      delete next[activeRegionId];
+      saveDotOffset(activeRegionId, { x: 0, y: 0 });
+      return next;
+    });
+  }, [activeRegionId]);
 
   const { collected, toggle, clear } = useCollected();
   const wsUrl = useMemo(resolveWsUrl, []);
@@ -426,6 +457,10 @@ export default function App() {
           onManualPan={() => setFollow(false)}
           onEnableFollow={() => setFollow(true)}
           onTileError={() => setTileWarning(true)}
+          dotOffsets={dotOffsets}
+          activeMapId={activeRegionId}
+          onNudgeDot={nudgeDot}
+          onResetDot={resetDot}
         />
 
         <div className="rail rail--left">

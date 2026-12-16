@@ -111,3 +111,25 @@ def test_read_sample_screenshot() -> None:
     assert result.coord is not None
     assert (result.coord.x, result.coord.y) == (-6996.0, -733.0)
     assert result.confidence >= MIN_CONFIDENCE
+
+
+def test_read_finds_readout_when_box_is_shifted() -> None:
+    """The nominal box can be a few pixels off; nearby offsets are scanned."""
+    if not DEFAULT_MODEL.is_file():
+        pytest.skip("CTC model not downloaded")
+    import cv2
+
+    frame = ROOT / "assets" / "sample_screen.png"
+    if not frame.is_file():
+        pytest.skip("sample frame not available")
+    image = cv2.imread(str(frame))
+    assert image is not None
+    # Pad the band so the readout sits lower than the nominal box expects.
+    pad = 8
+    band = cv2.copyMakeBorder(
+        image[1000:1080, 0:440], pad, 0, 0, 0, cv2.BORDER_REPLICATE
+    )
+    reader = CtcReader(DEFAULT_MODEL, (1920, 1080))
+    read = reader.read(band, (0, 1000 - pad))
+    assert read.coord is not None
+    assert (round(read.coord.x), round(read.coord.y)) == (-6996, -733)
