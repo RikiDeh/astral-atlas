@@ -1,10 +1,18 @@
 """Debounce noisy OCR reads into a stable, locked world position.
 
-OCR occasionally misreads a digit or a sign. Requiring the same read on two
-consecutive frames before the first lock removes almost all of those spikes,
-and a jump filter keeps a locked dot from teleporting to a garbage read. The
-previous fix is held for a short grace period so brief occlusions (menus, a
-bright flash) don't make the dot flicker.
+The coordinate model is tiny and confuses digits that look alike, so a single
+frame can read ``-153`` as ``-453``, ``153`` or ``-438`` with high confidence.
+The gate therefore trusts *agreement over time* instead of any single read:
+
+* the first lock needs two consecutive reads that agree;
+* a far read (not a clean sign mirror) is only accepted when the recent reads
+  form a smooth path: a least-squares line with a small residual. Standing
+  still and sprinting both fit such a line; random digit slips do not;
+* while standing still the smoothed position is used, so one bad frame cannot
+  shift the dot;
+* a sign flip is held until it repeats many times;
+* a real teleport relocks after a hold, and missing reads keep the last
+  position for a grace period so menus and flashes do not make it flicker.
 """
 
 from __future__ import annotations
@@ -17,6 +25,16 @@ from tracker.coordinates import WorldCoordinate
 LOCKED = "LOCKED"
 PAUSED = "PAUSED"
 SEARCHING = "SEARCHING"
+
+# Reads used to fit the motion line.
+MOTION_WINDOW = 5
+# A coherent path has a small residual around its line (world units).
+MOTION_RESIDUAL = 45.0
+# Fast travel aside, the player cannot move faster than this per frame
+# (~1500 units = 15 m at 2 fps).
+MOTION_MAX_STEP = 2000.0
+# How close a new read must be to the line's prediction to count as the path.
+MOTION_PREDICT = 250.0
 
 
 @dataclass
@@ -32,22 +50,20 @@ class FixGate:
     # can never drag the dot across the origin.
     mirror_tolerance: float = 45.0
     mirror_confirm_frames: int = 6
+    # Reads closer than this to the lock are ordinary movement and accepted.
+    jump_tolerance: float = 25.0
+    # A far, non-mirror read needs a coherent motion line before it moves the dot.
+    motion_window: int = MOTION_WINDOW
+    motion_residual: float = MOTION_RESIDUAL
+    motion_max_step: float = MOTION_MAX_STEP
 
     coord: WorldCoordinate | None = None
     last_accept: float = 0.0
-    # A read that is far from the lock but not a clean mirror (a dropped
-    # digit turns -153 into -453, or -438) must repeat before it moves the dot.
-    jump_tolerance: float = 25.0
-    jump_confirm_frames: int = 3
-    # Consecutive far reads closer than this to each other form one move
-    # (sprinting / flying); an OCR spike returns to the lock next frame.
-    jump_chain: float = 300.0
     _pending: WorldCoordinate | None = field(default=None, repr=False)
     _pending_count: int = 0
     _mirror_coord: WorldCoordinate | None = field(default=None, repr=False)
     _mirror_streak: int = 0
-    _jump_coord: WorldCoordinate | None = field(default=None, repr=False)
-    _jump_streak: int = 0
+    _recent: list[WorldCoordinate] = field(default_factory=list, repr=False)
 
     def reset(self) -> None:
         self.coord = None
@@ -56,8 +72,43 @@ class FixGate:
         self._pending_count = 0
         self._mirror_coord = None
         self._mirror_streak = 0
-        self._jump_coord = None
-        self._jump_streak = 0
+        self._recent.clear()
+
+    def _motion(self) -> tuple[float, WorldCoordinate] | None:
+        """Fit a line to the recent reads.
+
+        Returns ``(speed, predicted_next)`` when the reads form a coherent path
+        (small residual, plausible speed), otherwise ``None``.
+        """
+        window = self._recent[-self.motion_window :]
+        if len(window) < 3:
+            return None
+        steps = len(window) - 1
+        xs = [read.x for read in window]
+        ys = [read.y for read in window]
+        ts = list(range(len(window)))
+
+        def fit(values: list[float]) -> tuple[float, float, float]:
+            n = len(ts)
+            mean_t = sum(ts) / n
+            mean_v = sum(values) / n
+            denom = sum((t - mean_t) ** 2 for t in ts)
+            slope = sum((t - mean_t) * (v - mean_v) for t, v in zip(ts, values, strict=False)) / denom
+            intercept = mean_v - slope * mean_t
+            residual = math.sqrt(
+                sum((v - (slope * t + intercept)) ** 2 for t, v in zip(ts, values, strict=False)) / n
+            )
+            return slope, intercept, residual
+
+        sx, ix, rx = fit(xs)
+        sy, iy, ry = fit(ys)
+        if max(rx, ry) > self.motion_residual:
+            return None
+        speed = math.hypot(sx, sy)
+        if speed * steps > self.motion_max_step * steps:
+            return None
+        predicted = WorldCoordinate(x=sx * (ts[-1] + 1) + ix, y=sy * (ts[-1] + 1) + iy, z=window[-1].z)
+        return speed, predicted
 
     def offer(self, coord: WorldCoordinate | None, now: float) -> str:
         """Feed one candidate and return ``LOCKED``/``PAUSED``/``SEARCHING``."""
@@ -67,12 +118,27 @@ class FixGate:
             self.reset()
             return SEARCHING
 
+        self._recent.append(coord)
+        if len(self._recent) > max(8, self.motion_window):
+            self._recent.pop(0)
+
         if self.coord is None:
+            # First lock: two agreeing reads, or a coherent motion line when
+            # the player is already moving (sprints never repeat a coordinate).
             if (
                 self._pending is not None
                 and math.dist(_xy(coord), _xy(self._pending)) <= self.tolerance
             ):
                 self._pending_count += 1
+            elif self._pending is not None:
+                motion = self._motion()
+                if motion is not None and math.dist(
+                    _xy(coord), _xy(motion[1])
+                ) <= MOTION_PREDICT:
+                    self._pending_count += 1
+                else:
+                    self._pending = coord
+                    self._pending_count = 1
             else:
                 self._pending = coord
                 self._pending_count = 1
@@ -102,44 +168,29 @@ class FixGate:
         self._mirror_coord = None
 
         distance = math.dist(_xy(coord), _xy(self.coord))
-        if not mirror_confirmed and distance > self.max_jump:
-            if now - self.last_accept > self.hold_seconds:
-                # A real teleport / fast travel: drop the old lock and re-confirm.
-                self.reset()
-                return self.offer(coord, now)
-            return PAUSED
-
-        if not mirror_confirmed and distance > self.jump_tolerance:
-            # Could be a fast sprint or a corrupted digit; only move once the
-            # far reads keep coming and stay mutually consistent. One OCR slip
-            # never drags the dot, while continuous movement still locks.
-            if (
-                self._jump_coord is not None
-                and math.dist(_xy(coord), _xy(self._jump_coord)) <= self.jump_chain
-            ):
-                self._jump_streak += 1
-            else:
-                self._jump_streak = 1
-            self._jump_coord = coord
-            needed = self.jump_confirm_frames
-            if now - self.last_accept > self.hold_seconds:
-                # The dot has not moved for a while, so this is a teleport or a
-                # long sprint: two consistent reads are enough.
-                needed = 2
-            if self._jump_streak < needed:
-                self.last_accept = now
-                return PAUSED
-            # Confirmed movement: keep the chain alive for the next frame so a
-            # continuous sprint does not stall again after every accepted fix.
+        if mirror_confirmed or distance <= self.jump_tolerance:
+            # Normal walking moves a few units per frame; this is always safe.
             self.coord = coord
             self.last_accept = now
             return LOCKED
-        self._jump_coord = None
-        self._jump_streak = 0
 
-        self.coord = coord
-        self.last_accept = now
-        return LOCKED
+        motion = self._motion()
+        if motion is not None:
+            speed, predicted = motion
+            if (
+                distance <= self.max_jump
+                and math.dist(_xy(coord), _xy(predicted)) <= MOTION_PREDICT
+            ):
+                # The read fits a smooth path: use the line's value to filter jitter.
+                self.coord = predicted if speed < 80 else coord
+                self.last_accept = now
+                return LOCKED
+
+        if distance > self.max_jump and now - self.last_accept > self.hold_seconds:
+            # A real teleport / fast travel: drop the old lock and re-confirm.
+            self.reset()
+            return self.offer(coord, now)
+        return PAUSED
 
 
 def _is_mirror(

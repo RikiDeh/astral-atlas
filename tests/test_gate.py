@@ -110,3 +110,26 @@ def test_teleport_relocks_after_the_hold_window() -> None:
         gate.offer(C(5000.0, 5000.0, 0.0), 1.0 + i * 2.0)
     assert gate.coord is not None
     assert gate.coord.x == 5000.0
+
+
+def test_noise_burst_does_not_move_a_stationary_dot() -> None:
+    """Most reads are correct but digit slips come in bursts; the line fit wins."""
+    truth = _c(-153, -138)
+    slips = [_c(-453, -138), _c(453, -138), _c(153, -138), _c(-153, -438)]
+    gate = FixGate()
+    stream = [truth, truth, truth, slips[0], slips[1], truth, truth, slips[2], slips[3], truth] * 4
+    seen: list[tuple[float, float]] = []
+    for index, read in enumerate(stream):
+        gate.offer(read, index * 0.5)
+        if gate.coord is not None:
+            seen.append((gate.coord.x, gate.coord.y))
+    assert seen
+    assert set(seen) == {(-153, -138)}
+
+
+def test_running_path_is_followed() -> None:
+    gate = FixGate()
+    for index in range(12):
+        gate.offer(_c(150 * index, -30 * index), index * 0.5)
+    assert gate.coord is not None
+    assert gate.coord.x > 1000
