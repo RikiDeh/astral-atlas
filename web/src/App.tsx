@@ -5,6 +5,7 @@ import { TelemetryPanel } from "./components/TelemetryPanel";
 import { TopBar } from "./components/TopBar";
 import { stateLabel } from "./components/StatusBadge";
 import { useCollected } from "./hooks/useCollected";
+import { useTrackerControl } from "./hooks/useTrackerControl";
 import { useTrackerSocket } from "./hooks/useTrackerSocket";
 import { categoryColor, defaultWsUrl } from "./lib/mapCoords";
 import {
@@ -109,6 +110,7 @@ export default function App() {
   const { collected, toggle, clear } = useCollected();
   const wsUrl = useMemo(resolveWsUrl, []);
   const { payload, status } = useTrackerSocket(wsUrl);
+  const trackerControl = useTrackerControl();
 
   useEffect(() => {
     let cancelled = false;
@@ -407,6 +409,7 @@ export default function App() {
             onToggleFollow={() => setFollow((value) => !value)}
             connection={status}
             wsUrl={wsUrl}
+            trackerControl={trackerControl}
           />
           <div className="legend hud-panel" aria-label="Map legend">
             <p className="micro-label">Reading the chart</p>

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { formatAge, roundCoord } from "../lib/mapCoords";
+import type { TrackerControl as TrackerControlState } from "../hooks/useTrackerControl";
 import type { ConnectionStatus, TrackState } from "../lib/types";
 import { StatusBadge } from "./StatusBadge";
+import { TrackerControl } from "./TrackerControl";
 
 interface TelemetryPanelProps {
   state: TrackState;
@@ -12,6 +14,7 @@ interface TelemetryPanelProps {
   onToggleFollow: () => void;
   connection: ConnectionStatus;
   wsUrl: string;
+  trackerControl: TrackerControlState;
 }
 
 const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
@@ -29,6 +32,7 @@ export function TelemetryPanel({
   onToggleFollow,
   connection,
   wsUrl,
+  trackerControl,
 }: TelemetryPanelProps) {
   const [now, setNow] = useState(Date.now());
 
@@ -100,6 +104,8 @@ export function TelemetryPanel({
           <span className="switch__knob" />
         </span>
       </button>
+
+      <TrackerControl control={trackerControl} />
 
       <footer className="telemetry__footer">
         <span className={`connection connection--${connection}`}>

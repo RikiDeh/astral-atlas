@@ -78,15 +78,22 @@ python scripts/build_web_regions.py --all
 # 2. Ambil model OCR koordinat 1 MB (sekali; GPL-3.0, tidak di-commit)
 python scripts/fetch_ctc_model.py
 
-# 3. Jalankan tracker; window capture tetap jalan saat pindah workspace
-python scripts/run_coord_tracker.py --backend portal --fps 2
-
-# 4. UI di terminal lain
+# 3. Jalankan UI (dev server)
 cd web && npm install && npm run dev
 ```
 
+Tracker bisa dinyalakan dari UI: panel **Capture process** punya tombol
+**Start tracker** / **Stop tracker** beserta status (off, menunggu pilihan
+window, on air). Kalau lebih suka lewat terminal:
+`python scripts/run_coord_tracker.py --backend portal --fps 2`. Window capture
+tetap jalan saat pindah workspace.
+
 - Model CTC membaca ~1 ms/frame (jauh lebih ringan dari OCR umum). `--reader rapid`
   memakai RapidOCR sebagai fallback bila model belum diunduh.
+- Dialog share screen milik sistem (xdg-desktop-portal) tidak bisa digambar di
+  dalam halaman. Di Hyprland dialog itu otomatis dipindah ke workspace aktif;
+  kalau masih tidak terlihat, klik **Bring picker to this workspace** di panel
+  capture, lalu pilih window **Wuthering Waves** (bukan Steam).
 - `--fps 2` sudah cukup dan ramah PC lemah; gerak dot di UI tetap halus.
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.

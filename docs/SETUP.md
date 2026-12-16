@@ -378,6 +378,26 @@ Endpoint WebSocket dapat dioverride dengan query string:
 http://localhost:5173/?ws=ws://192.168.1.20:8765
 ```
 
+### Kontrol tracker dari UI
+
+Saat dijalankan lewat `npm run dev`, dev server juga membuka API kontrol
+loopback (`/api/tracker/status|start|stop|picker`). Panel **Capture process** di
+kiri menampilkan status tracker dan tombol **Start tracker** / **Stop tracker**,
+jadi tidak perlu menghafal perintah terminal.
+
+- Status yang terlihat: **Off**, **Starting**, **Pick window**, **On air**,
+  **Stopping**, atau **Error**, plus 14 baris log terakhir.
+- Dialog share screen tetap milik sistem (xdg-desktop-portal), jadi tidak bisa
+  digambar di dalam halaman. Di Hyprland dialog otomatis dipindah ke workspace
+  aktif setelah Start; tombol **Bring picker to this workspace** tersedia kalau
+  dialog masih tidak terlihat. Pilih window **Wuthering Waves**, bukan Steam.
+- Kalau portal sudah menyimpan pilihan window, Start langsung masuk **On air**
+  tanpa dialog.
+- API hanya menerima request dari `127.0.0.1`/`localhost` dan menolak POST dari
+  origin lain.
+- Build produksi statis tidak punya API ini; panel akan menampilkan perintah CLI
+  manual sebagai gantinya.
+
 ### Marker layer
 
 UI mencoba `/markers.json`; jika tidak ada, dipakai `/markers.example.json` (demo). Salin contoh untuk mulai mengedit:
@@ -439,6 +459,8 @@ provinsi yang sudah digabung dibersihkan otomatis saat `--all`; aset sumber di
 ```bash
 # Window capture: tetap membaca game saat pindah workspace
 python scripts/run_coord_tracker.py --backend portal --fps 2
+
+# Atau nyalakan dari panel Capture process di UI dev server (Start tracker)
 
 # Uji offline memakai screenshot nyata (tanpa game)
 python scripts/run_coord_tracker.py --image assets/sample_screen.png \
@@ -515,7 +537,7 @@ Test tidak membutuhkan sesi grafis.
 | `calibration was made for ...` | Resolusi layar berubah. Jalankan ulang kalibrasi. |
 | `scale_ratio is not set` | Jalankan `calibrate_scale.py`, `calibrate_roi.py --scale-ratio`, atau isi manual di `config.json`. |
 | `backend 'portal' is not available` | Pastikan xdg-desktop-portal + PipeWire + GStreamer `pipewiresrc` terpasang, dan system Python bisa `import dbus, gi`. Lihat bagian 5. |
-| Dialog portal tidak muncul / window game tidak ada | Pindah ke workspace game sekali saat memilih, atau jalankan ulang tracker. Portal memilih window aktif melalui dialog. |
+| Dialog portal tidak muncul / window game tidak ada | Klik **Bring picker to this workspace** di panel Capture process (Hyprland), atau pindah ke workspace dialog saat memilih. Portal memilih window aktif melalui dialog. |
 | Pin diam saat game di workspace lain | Game berhenti merender saat tidak fokus. Kembali ke window game; tracker akan resume dari frame baru. |
 | Capture monitor salah di multi-monitor | Berikan `--output NAMA_MONITOR` saat kalibrasi/capture (Hyprland). |
 | `config file is not valid JSON` | Perbaiki/hapus `config.json`, lalu kalibrasi ulang. |

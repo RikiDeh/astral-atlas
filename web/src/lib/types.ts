@@ -78,3 +78,26 @@ export interface MapRegion {
   markerCount?: number;
   members: RegionMember[];
 }
+
+/** Local dev-server control API state for the Python tracker process. */
+export type TrackerPhase =
+  | "stopped"
+  | "starting"
+  | "waiting-window"
+  | "running"
+  | "stopping"
+  | "error";
+
+export interface TrackerControlStatus {
+  control: boolean;
+  available: boolean;
+  running: boolean;
+  owned: boolean;
+  external: boolean;
+  phase: TrackerPhase;
+  detail: string;
+  pid: number | null;
+  startedAt: number | null;
+  lastExit: { code: number | null; signal: string | null; at: number } | null;
+  logTail: string[];
+}
