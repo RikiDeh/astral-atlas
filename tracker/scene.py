@@ -160,6 +160,8 @@ EDGE_BINS = 16
 MIN_EDGE_SHARE = 0.02
 # Two candidates closer than this in colour distance are re-ranked by edges.
 TIE_MARGIN = 0.03
+# Weight of the texture shortfall penalty (blank map vs textured minimap).
+TEXTURE_PENALTY = 1.0
 
 
 def edge_signature(patch: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
@@ -340,11 +342,13 @@ class LayeredSceneDetector:
         if target is None:
             return []
         target_edges = edge_signature(minimap, mask)
+        target_texture = edge_share(minimap, mask)
 
         results: list[tuple[SceneScore, float]] = []
         for meta, px, py in candidates:
             distances: list[float] = []
             edge_distances: list[float] = []
+            textures: list[float] = []
             for radius in self.radii:
                 sampled = self.sampler.sample(meta, px, py, radius)
                 if sampled is None:
@@ -353,10 +357,12 @@ class LayeredSceneDetector:
                 signature = palette_signature(patch, valid)
                 if signature is None:
                     continue
-                if edge_share(patch, valid) < MIN_EDGE_SHARE:
+                texture = edge_share(patch, valid)
+                if texture < MIN_EDGE_SHARE:
                     # Flat imagery tells us nothing about the scene.
                     continue
                 distances.append(signature_distance(target, signature))
+                textures.append(texture)
                 if target_edges is not None:
                     edges = edge_signature(patch, valid)
                     if edges is not None:
@@ -364,8 +370,14 @@ class LayeredSceneDetector:
             if not distances:
                 continue
             colour = float(np.mean(distances))
+            # A candidate whose tiles are nearly empty (ocean / unrendered
+            # patch) has no texture while the minimap always does; penalise the
+            # shortfall so blank maps cannot win on a coincidental hue match.
+            texture = float(np.mean(textures))
+            shortfall = max(0.0, target_texture - texture)
+            distance = colour + TEXTURE_PENALTY * shortfall
             edge = float(np.mean(edge_distances)) if edge_distances else 1.0
-            results.append((SceneScore(region=meta.region, distance=colour), edge))
+            results.append((SceneScore(region=meta.region, distance=distance), edge))
 
         results.sort(key=lambda item: item[0].distance)
         ordered = [item[0] for item in results]

@@ -349,19 +349,21 @@ async def run(args: argparse.Namespace) -> int:
                 strip = reader_box[1] if reader_box else 0
                 width = reader_box[2] if reader_box else 0
                 crop = frame[max(0, y0) : max(0, y0) + strip, 0:width]
-                if (
+                changed = (
                     last_crop is not None
                     and last_crop.shape == crop.shape
-                    and last_band_read is not None
                     and float(
                         np.abs(crop.astype(np.int16) - last_crop.astype(np.int16)).mean()
                     )
                     > TRANSITION_DIFF
-                ):
+                )
+                if changed and last_band_read is not None and last_band_read.coord:
                     result = last_band_read
                 else:
                     last_crop = crop.copy()
-                    last_band_read = result
+                    if result is not None and result.coord is not None:
+                        # Only a real coordinate replaces the held read.
+                        last_band_read = result
 
             coord = result.coord if result is not None else None
             if coord is None:

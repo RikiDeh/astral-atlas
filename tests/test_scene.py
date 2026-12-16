@@ -233,3 +233,33 @@ def test_edge_tiebreak_keeps_colour_winner_when_clear(tmp_path) -> None:
         minimap, [(_meta("lahai", 906), 500.0, 500.0), (_meta("roysurface", 8), 500.0, 500.0)]
     )
     assert [s.region for s in scores] == ["lahai", "roysurface"]
+
+
+def test_texture_shortfall_penalises_blank_candidates(tmp_path) -> None:
+    """A nearly empty map must not win on a coincidental hue match."""
+    tiles = tmp_path / "tiles"
+    # Same average colour, but one tile is almost empty (a few faint marks)
+    # and the other is fully textured.
+    flat_dir = tiles / "909"
+    flat_dir.mkdir(parents=True)
+    flat = np.zeros((TILE, TILE, 4), dtype=np.uint8)
+    flat[:, :, :3] = (60, 120, 60)
+    flat[:, :, 3] = 255
+    rgb = np.ascontiguousarray(flat[:, :, :3])
+    for step in range(64, TILE, 512):
+        cv2.line(rgb, (step, 0), (step, TILE - 1), (110, 170, 110), 3)
+    flat[:, :, :3] = rgb
+    for tx in (0, 1):
+        for ty in (-1, 0):
+            cv2.imwrite(str(flat_dir / f"909_{tx}_{ty}.png"), flat)
+    _write_map(tiles, 906, (60, 120, 60))
+
+    detector = LayeredSceneDetector(tiles, scale=2)
+    textured = _meta("lahai", 906)
+    blank = _meta("darkplain", 909)
+    sample = detector.sampler.sample(textured, 500, 500, 180)
+    assert sample is not None
+    minimap = cv2.resize(sample[0], (158, 158), interpolation=cv2.INTER_AREA)
+
+    scores = detector.score(minimap, [(blank, 500.0, 500.0), (textured, 500.0, 500.0)])
+    assert [score.region for score in scores] == ["lahai", "darkplain"]
