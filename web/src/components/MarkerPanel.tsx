@@ -158,13 +158,13 @@ export function MarkerPanel({
       {selected ? (
         <article
           className="detail"
-          style={{ "--detail-color": categoryColor(selected.category) } as CSSProperties}
+          style={{ "--detail-color": categoryColor(selected.group ?? selected.category) } as CSSProperties}
           aria-label={`Marker details: ${selected.name}`}
         >
           <div className="detail__top">
             <span className="detail__diamond" aria-hidden="true" />
             <div>
-              <p className="micro-label">{selected.category}</p>
+              <p className="micro-label">{selected.group ?? selected.category}</p>
               <h3>{selected.name}</h3>
             </div>
             <button
@@ -223,7 +223,7 @@ export function MarkerPanel({
                 className={`index__item ${isSelected ? "is-selected" : ""} ${
                   isCollected ? "is-collected" : ""
                 }`}
-                style={{ "--item-color": categoryColor(marker.category) } as CSSProperties}
+                style={{ "--item-color": categoryColor(marker.group ?? marker.category) } as CSSProperties}
               >
                 <button
                   type="button"
@@ -238,7 +238,7 @@ export function MarkerPanel({
                   <span className="index__text">
                     <span className="index__name">{marker.name}</span>
                     <span className="index__sub">
-                      {marker.category} · E {roundCoord(marker.x)} · S {roundCoord(marker.y)}
+                      {marker.group ?? marker.category} · E {roundCoord(marker.x)} · S {roundCoord(marker.y)}
                     </span>
                   </span>
                 </button>
