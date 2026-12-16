@@ -73,6 +73,10 @@ REFERENCE_SIZE = (1920, 1080)
 
 DUMP_LIMIT = 20
 
+# Mean absolute pixel change of the readout crop above which a frame is a HUD
+# transition (fade, flash) and its OCR result is not trusted.
+TRANSITION_DIFF = 6.0
+
 
 def grab_full_screen():
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
@@ -225,6 +229,7 @@ async def run(args: argparse.Namespace) -> int:
             band_origin = (0, band_top(size[1]))
 
     reader, reader_label = build_reader(args, size)
+    reader_box = getattr(reader, "_box", None)
 
     regions_by_name = {meta.region: meta for meta in regions}
     scene_detector: LayeredSceneDetector | None = None
@@ -304,7 +309,7 @@ async def run(args: argparse.Namespace) -> int:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        last_band: np.ndarray | None = None
+        last_crop: np.ndarray | None = None
         last_band_read = None
         while True:
             started = time.monotonic()
@@ -335,20 +340,27 @@ async def run(args: argparse.Namespace) -> int:
                 result, frame, full = None, None, None
                 print(f"  capture error: {exc}", flush=True)
 
-            # The same pixels cannot hold a different coordinate. When the game
-            # is static (standing still, menu open) the band is byte-identical
-            # between frames, yet the model occasionally flips a digit; reuse
-            # the previous read instead of trusting that flip.
+            # The HUD fades out and back in (menus, combat, transitions), and a
+            # half-faded readout is where the model flips digits. Compare the
+            # readout crop with the previous frame: while it is changing, hold
+            # the last good read instead of trusting a transition frame.
             if frame is not None:
+                y0 = reader_box[0] - band_origin[1] if reader_box else 0
+                strip = reader_box[1] if reader_box else 0
+                width = reader_box[2] if reader_box else 0
+                crop = frame[max(0, y0) : max(0, y0) + strip, 0:width]
                 if (
-                    last_band is not None
-                    and last_band.shape == frame.shape
+                    last_crop is not None
+                    and last_crop.shape == crop.shape
                     and last_band_read is not None
-                    and np.array_equal(last_band, frame)
+                    and float(
+                        np.abs(crop.astype(np.int16) - last_crop.astype(np.int16)).mean()
+                    )
+                    > TRANSITION_DIFF
                 ):
                     result = last_band_read
                 else:
-                    last_band = frame.copy()
+                    last_crop = crop.copy()
                     last_band_read = result
 
             coord = result.coord if result is not None else None
