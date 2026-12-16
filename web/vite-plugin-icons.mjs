@@ -20,7 +20,16 @@ const MIME = {
 function serveIcons(req, res, next) {
   const pathname = (req.url || "").split("?")[0];
   if (!pathname.startsWith("/icons/")) return next();
-  const name = path.basename(pathname.slice("/icons/".length));
+  // Type ids can contain dots (``xx·hwx``), so the URL is percent-encoded;
+  // decode before touching the filesystem.
+  let name;
+  try {
+    name = path.basename(decodeURIComponent(pathname.slice("/icons/".length)));
+  } catch {
+    res.statusCode = 400;
+    res.end();
+    return;
+  }
   const file = path.join(ICONS_DIR, name);
   const ext = path.extname(file).toLowerCase();
   if (!name || !MIME[ext] || !file.startsWith(ICONS_DIR + path.sep)) {
