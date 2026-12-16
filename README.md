@@ -101,9 +101,13 @@ tetap jalan saat pindah workspace.
   (Ragunna + Septimont) masing-masing satu kanvas; peta layered seperti **Lahai
   Roi** tetap terpisah dan tersusun rapi di pemilih peta berdasarkan wilayah.
 - Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs
-  Frostlands Surface). Tracker mengirim semua kandidat region, jadi peta yang
-  sedang dipilih di UI tetap menampilkan dot di posisi benar dan pilihan peta
-  terakhir diingat browser. `--frame 906` memaksa auto-switch ke scene Lahai.
+  Frostlands Surface). Selain mengirim semua kandidat (`matches`), tracker
+  membaca **minimap HUD** untuk mengenali scene yang sedang aktif; setelah
+  yakin, peta di UI berpindah otomatis dan hanya satu dot yang tampil.
+  `--no-scene` mematikan deteksi ini, `--frame 906` memaksa scene Lahai.
+- Saat koordinat cocok ke beberapa layered map, panel Signal menampilkan baris
+  **Layer** berisi nama scene yang terdeteksi (mis. *Lahai Roi*), jadi terlihat
+  kapan peta berpindah sendiri.
 - Tombol peta: **Fit map** dan **Center me** (plus zoom), pemilih peta
   berkelompok, panel marker memakai istilah *found* yang konsisten, dan dot
   pemain didesain ulang (bead + reticle + pulse).

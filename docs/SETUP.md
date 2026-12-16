@@ -474,7 +474,9 @@ Opsi penting:
 | `--reader` | `auto` | `auto` memakai CTC bila model ada, `rapid` memaksa RapidOCR |
 | `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
 | `--fps` | `2` | 1–3 cukup; OCR CTC ~1 ms/frame |
-| `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; pilihan peta di UI sudah menangani overlap) |
+| `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; deteksi minimap biasanya sudah memilih scene yang benar) |
+| `--tiles` | `assets/kuro_cache/tiles` | Cache tile Kuro yang dipakai mencocokkan minimap; bila folder tidak ada, deteksi scene otomatis mati |
+| `--no-scene` | mati | Matikan deteksi scene dari minimap (kembali ke overworld-first murni) |
 | `--debug` | mati | Tampilkan teks hasil OCR |
 
 ### Cara membaca koordinat
@@ -489,12 +491,15 @@ Opsi penting:
 - Panel Signal menampilkan **East/South dari HUD** (angka yang sama dengan
   in-game), bukan piksel peta. Payload WebSocket menyimpan keduanya: `world`
   berisi bacaan HUD, sedangkan `x`/`y` adalah piksel untuk menempatkan dot.
-- Payload WebSocket menyertakan `matches` (semua region yang memuat koordinat).
-  Ini penting karena koordinat layered map seperti Lahai Roi (frame 906)
-  tumpang tindih dengan Frostlands Surface (frame 8): UI memakai match pada
-  peta yang sedang dipilih, dan tidak memindahkan peta jika pilihan pemain
-  juga punya match. Tanpa `--frame`, region utama tetap overworld-first untuk
-  kompatibilitas.
+- Payload WebSocket menyertakan `matches` (semua region yang memuat koordinat)
+  dan `scene`. Koordinat layered map seperti Lahai Roi (frame 906) tumpang
+  tindih dengan Frostlands Surface (frame 8), jadi angka HUD saja tidak cukup:
+  tracker memotong minimap HUD (kiri-atas), membandingkan warna/paletanya
+  dengan patch tile setiap kandidat, lalu mengunci scene setelah beberapa frame
+  sepakat (`scene.region`, `scene.margin`, `scene.scores`). Peta di UI
+  mengikuti `scene`, dan dot hanya tampil di scene itu.
+- Deteksi scene butuh dua kandidat atau lebih; bila koordinat hanya cocok ke
+  satu region, `scene` bernilai `null` dan region itu yang dipakai.
 - Gate meminta dua frame yang sama sebelum lock pertama, lalu menahan posisi
   terakhir selama 6 detik bila pembacaan gagal (menu, flash, transisi).
 
@@ -505,7 +510,7 @@ Opsi penting:
 | `CTC model not found` | Jalankan `python scripts/fetch_ctc_model.py` |
 | `onnxruntime is required` | `pip install onnxruntime` lalu ulangi |
 | Teks terbaca tapi region `None` | Pastikan aset region lengkap; `--debug` untuk melihat angka |
-| Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Pilih peta layered yang sesuai (mis. **Lahai Roi** di grup Roy Icefield) — pilihan diingat browser; atau jalankan tracker dengan `--frame 906` untuk auto-switch ke Lahai. Koordinat sub-map memang tumpang tindih dengan overworld. |
+| Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Peta layered kini dipilih otomatis dari minimap (lihat baris **Layer** di panel Signal). Kalau meleset, pilih peta manual di pemilih peta atau jalankan tracker dengan `--frame 906`; `--no-scene` mematikan deteksi otomatis. |
 | OCR sering gagal | Pastikan UI koordinat aktif di pengaturan game; coba `--reader rapid` |
 | Frame rate berat di PC lemah | Turunkan `--fps 1` dan tutup UI berat; model CTC tetap ringan |
 

@@ -2,9 +2,11 @@
 """Live tracker driven by OCR of the in-game coordinate readout.
 
 Reads the ``X,Y,Z`` number at the bottom-left and streams
-``{x, y, world, confidence, state, timestamp, region, matches}`` over the
+``{x, y, world, confidence, state, timestamp, region, matches, scene}`` over the
 WebSocket. ``world`` is the raw HUD readout (what the player sees), while
-``x``/``y`` are the resolved pixel position on the clean region tiles.
+``x``/``y`` are the resolved pixel position on the clean region tiles. ``scene``
+is the layered scene identified from the HUD minimap when several regions claim
+the same coordinate (see :mod:`tracker.scene`).
 
 Capture backends:
 
@@ -50,6 +52,13 @@ from tracker.ctc import CtcReader, resolve_model_path  # noqa: E402
 from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
 from tracker.geometry import Region  # noqa: E402
 from tracker.ocr import CoordinateReader  # noqa: E402
+from tracker.scene import (  # noqa: E402
+    LayeredSceneDetector,
+    SceneDecision,
+    SceneLock,
+    minimap_box,
+    minimap_crop,
+)
 from tracker.server import ServerError, TrackerServer  # noqa: E402
 
 # Band geometry in a 1920x1080 frame. The coordinate readout lives in the
@@ -157,6 +166,17 @@ def build_parser() -> argparse.ArgumentParser:
             "overlap the overworld; default is auto (overworld first)"
         ),
     )
+    parser.add_argument(
+        "--tiles",
+        type=Path,
+        default=ROOT / "assets" / "kuro_cache" / "tiles",
+        help="Kuro tile cache used to identify the layered scene from the minimap",
+    )
+    parser.add_argument(
+        "--no-scene",
+        action="store_true",
+        help="Disable minimap scene detection (coordinates alone pick the region)",
+    )
     return parser
 
 
@@ -205,6 +225,22 @@ async def run(args: argparse.Namespace) -> int:
 
     reader, reader_label = build_reader(args, size)
 
+    regions_by_name = {meta.region: meta for meta in regions}
+    scene_detector: LayeredSceneDetector | None = None
+    single_frame = args.once or args.image is not None
+    scene_lock = SceneLock(confirm=1, release=1) if single_frame else SceneLock()
+    if args.no_scene:
+        scene_label = "off"
+    elif args.frame is not None:
+        scene_label = "off (frame pinned)"
+    else:
+        detector = LayeredSceneDetector(args.tiles)
+        if detector.available:
+            scene_detector = detector
+            scene_label = f"minimap ({args.tiles})"
+        else:
+            scene_label = f"off (no tiles at {args.tiles})"
+
     host = args.host if args.host is not None else config.server.host
     port = args.port if args.port is not None else config.server.port
     server = None if args.no_server else TrackerServer(host, port)
@@ -220,10 +256,46 @@ async def run(args: argparse.Namespace) -> int:
         f"maps     : {len(regions)} regions | fps={args.fps} | reader={reader_label}",
         flush=True,
     )
+    print(f"scene    : {scene_label}", flush=True)
+
+    minimap_region = None
+    if portal is not None:
+        box = minimap_box(size)
+        if box is not None:
+            minimap_region = Region(x=box[0], y=box[1], width=box[2], height=box[2])
+        else:
+            scene_detector = None
+
+    async def detect_scene(
+        matches: list[RegionFix], full_frame
+    ) -> SceneDecision | None:
+        """Grab the HUD minimap and let the detector rank the candidates."""
+
+        def work():
+            minimap = None
+            if full_frame is not None:
+                minimap = minimap_crop(full_frame)
+            elif portal is not None and minimap_region is not None:
+                minimap = portal.grab(minimap_region).image
+            if minimap is None or minimap.size == 0:
+                return None
+            candidates = [
+                (regions_by_name[fix.region], fix.x, fix.y)
+                for fix in matches
+                if fix.region in regions_by_name
+            ]
+            return scene_lock.update(scene_detector.score(minimap, candidates))
+
+        try:
+            return await asyncio.to_thread(work)
+        except Exception as exc:  # noqa: BLE001 - never stop tracking for this
+            print(f"  scene error: {exc}", flush=True)
+            return None
 
     gate = FixGate(confirm_frames=1 if (args.once or args.image is not None) else 2)
     last_fix: RegionFix | None = None
     last_matches: list[RegionFix] = []
+    last_scene: dict[str, object] | None = None
     last_coord: WorldCoordinate | None = None
     failures = 0
     dumps = 0
@@ -236,26 +308,28 @@ async def run(args: argparse.Namespace) -> int:
             timestamp = time.time()
 
             def read_frame():
+                full = None
                 if image is not None:
                     grabbed = band
+                    full = image
                 elif portal is not None:
                     grabbed = portal.grab(band_region).image
                 else:
                     full = grab_full_screen()
                     if full is None:
-                        return None, None
+                        return None, None, None
                     grabbed = band_from_full(full)
                 if grabbed is None:
-                    return None, None
-                return reader.read(grabbed, band_origin), grabbed
+                    return None, None, None
+                return reader.read(grabbed, band_origin), grabbed, full
 
             try:
                 # OCR is blocking; run it off the event loop so the WebSocket
                 # server keeps accepting clients during the first (slow) model
                 # load and each frame.
-                result, frame = await asyncio.to_thread(read_frame)
+                result, frame, full = await asyncio.to_thread(read_frame)
             except Exception as exc:  # noqa: BLE001 - keep tracking through hiccups
-                result, frame = None, None
+                result, frame, full = None, None, None
                 print(f"  capture error: {exc}", flush=True)
 
             coord = result.coord if result is not None else None
@@ -276,6 +350,7 @@ async def run(args: argparse.Namespace) -> int:
             state = gate.offer(coord, timestamp)
             fix = None
             matches: list[RegionFix] = []
+            scene: dict[str, object] | None = None
             if state == LOCKED and gate.coord is not None:
                 matches = resolve_matches(gate.coord, regions, frame=args.frame)
                 if not matches:
@@ -288,9 +363,27 @@ async def run(args: argparse.Namespace) -> int:
                     last_fix = fix
                     last_matches = matches
                     last_coord = gate.coord
+                    if scene_detector is not None and len(matches) > 1:
+                        decision = await detect_scene(matches, full)
+                        if decision is not None and decision.stable:
+                            last_scene = {
+                                "region": decision.region,
+                                "margin": round(decision.margin, 3),
+                                "scores": {
+                                    score.region: round(score.distance, 3)
+                                    for score in decision.scores
+                                },
+                            }
+                        else:
+                            last_scene = None
+                    else:
+                        scene_lock.reset()
+                        last_scene = None
+                    scene = last_scene
             elif state == PAUSED:
                 fix = last_fix
                 matches = last_matches
+                scene = last_scene
 
             def match_payload(items: list[RegionFix]) -> list[dict[str, object]]:
                 return [
@@ -321,6 +414,7 @@ async def run(args: argparse.Namespace) -> int:
                     "timestamp": timestamp,
                     "region": fix.region,
                     "matches": match_payload(matches),
+                    "scene": scene,
                 }
             elif state == PAUSED and last_fix is not None:
                 payload = {
@@ -332,6 +426,7 @@ async def run(args: argparse.Namespace) -> int:
                     "timestamp": timestamp,
                     "region": last_fix.region,
                     "matches": match_payload(matches),
+                    "scene": scene,
                 }
             else:
                 payload = {
@@ -343,6 +438,7 @@ async def run(args: argparse.Namespace) -> int:
                     "timestamp": timestamp,
                     "region": None,
                     "matches": [],
+                    "scene": None,
                 }
 
             if server is not None:
@@ -359,7 +455,8 @@ async def run(args: argparse.Namespace) -> int:
             print(
                 f"[{stamp}] {payload['state']:<9} region={payload['region']} "
                 f"x={payload['x']} y={payload['y']} "
-                f"conf={payload['confidence']}{detail}",
+                f"conf={payload['confidence']}"
+                f"{' scene=' + str(scene['region']) if scene else ''}{detail}",
                 flush=True,
             )
             if args.once or (args.image is not None and args.duration is None):

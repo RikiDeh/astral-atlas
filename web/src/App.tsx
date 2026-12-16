@@ -266,6 +266,23 @@ export default function App() {
     return lookup;
   }, [regions]);
 
+  // The minimap detector names the layered scene when a coordinate matches
+  // more than one region (Lahai Roi sits on top of Frostlands Surface and the
+  // two share the same world coordinates). A stable scene owns the chart, so
+  // the dot never bounces between layers.
+  const lastSceneRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!follow || payload === null) {
+      lastSceneRef.current = null;
+      return;
+    }
+    const scene = payload.scene?.region ?? null;
+    if (scene === null || lastSceneRef.current === scene) return;
+    lastSceneRef.current = scene;
+    const target = mapForSource.get(scene);
+    if (target && target !== activeRegionId) setActiveRegionId(target);
+  }, [follow, payload, mapForSource, activeRegionId]);
+
   // Auto-switch only when the set of matching regions changes (or follow is
   // re-enabled), not on every coordinate tick. That way browsing another map
   // while live stays put until the player actually enters a new region, and a
@@ -274,6 +291,11 @@ export default function App() {
   const lastMatchKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!follow || payload === null) {
+      lastMatchKeyRef.current = null;
+      return;
+    }
+    if (payload.scene?.region) {
+      // The detected scene wins; re-evaluate this heuristic once it clears.
       lastMatchKeyRef.current = null;
       return;
     }
@@ -362,6 +384,13 @@ export default function App() {
       }×${manifest.height}`
     : "Chart unavailable";
 
+  const sceneRegion = payload?.scene?.region ?? null;
+  const sceneMapId = sceneRegion === null ? null : mapForSource.get(sceneRegion) ?? sceneRegion;
+  const sceneLabel =
+    sceneMapId === null
+      ? null
+      : regions.find((item) => item.region === sceneMapId)?.label ?? sceneRegion;
+
   return (
     <div
       className={`app ${
@@ -405,6 +434,7 @@ export default function App() {
             confidence={confidence}
             position={position}
             world={payload?.world ?? null}
+            sceneLabel={sceneLabel}
             receivedAt={payload?.receivedAt ?? null}
             follow={follow}
             onToggleFollow={() => setFollow((value) => !value)}

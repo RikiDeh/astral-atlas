@@ -4,6 +4,7 @@ import type {
   TrackState,
   TrackerMatch,
   TrackerPayload,
+  TrackerScene,
   TrackerSnapshot,
   TrackerWorld,
 } from "../lib/types";
@@ -61,6 +62,32 @@ function parsePayload(raw: string): TrackerPayload | null {
         world = { x: record.x, y: record.y, z: record.z };
       }
     }
+    let scene: TrackerScene | null = null;
+    if (typeof data.scene === "object" && data.scene !== null) {
+      const record = data.scene as Record<string, unknown>;
+      const region =
+        typeof record.region === "string" ? record.region.trim() : "";
+      if (region) {
+        const scores: Record<string, number> = {};
+        if (typeof record.scores === "object" && record.scores !== null) {
+          for (const [key, value] of Object.entries(
+            record.scores as Record<string, unknown>,
+          )) {
+            if (typeof value === "number" && Number.isFinite(value)) {
+              scores[key] = value;
+            }
+          }
+        }
+        scene = {
+          region,
+          margin:
+            typeof record.margin === "number" && Number.isFinite(record.margin)
+              ? record.margin
+              : 0,
+          scores,
+        };
+      }
+    }
     return {
       x,
       y,
@@ -73,6 +100,7 @@ function parsePayload(raw: string): TrackerPayload | null {
           ? data.region.trim()
           : null,
       matches,
+      scene,
     };
   } catch {
     return null;
