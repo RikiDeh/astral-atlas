@@ -50,6 +50,9 @@ IMAGERY_MIN_BYTES = 100_000  # Kuro placeholder tiles are ~22-56 KB
 # combined per continent; layered/sub-map scenes use their own local grid and
 # stay separate.
 MAP_CATALOG: list[dict[str, Any]] = [
+    # Ordered like the official world map: Huanglong, Black Shores, Rinascita,
+    # Roy Icefield. Within a continent the overworld comes first, then its
+    # layered sub-maps.
     {
         "id": "huanglong",
         "label": "Huanglong",
@@ -63,6 +66,27 @@ MAP_CATALOG: list[dict[str, Any]] = [
         "group": "Huanglong",
         "kind": "subworld",
         "members": ["mengshutianluo"],
+    },
+    {
+        "id": "blackshores",
+        "label": "Black Shores",
+        "group": "Black Shores",
+        "kind": "overworld",
+        "members": ["blackshores"],
+    },
+    {
+        "id": "tethys",
+        "label": "Tethys' Deep",
+        "group": "Black Shores",
+        "kind": "subworld",
+        "members": ["tethys"],
+    },
+    {
+        "id": "timeriftruins",
+        "label": "Time Rift Ruins",
+        "group": "Black Shores",
+        "kind": "subworld",
+        "members": ["timeriftruins"],
     },
     {
         "id": "rinascita",
@@ -112,27 +136,6 @@ MAP_CATALOG: list[dict[str, Any]] = [
         "group": "Roy Icefield",
         "kind": "subworld",
         "members": ["darkplain"],
-    },
-    {
-        "id": "blackshores",
-        "label": "Black Shores",
-        "group": "Black Shores",
-        "kind": "overworld",
-        "members": ["blackshores"],
-    },
-    {
-        "id": "tethys",
-        "label": "Tethys' Deep",
-        "group": "Black Shores",
-        "kind": "subworld",
-        "members": ["tethys"],
-    },
-    {
-        "id": "timeriftruins",
-        "label": "Time Rift Ruins",
-        "group": "Black Shores",
-        "kind": "subworld",
-        "members": ["timeriftruins"],
     },
 ]
 

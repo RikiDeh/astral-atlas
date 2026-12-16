@@ -318,11 +318,10 @@ export default function App() {
     if (target && target !== activeRegionId) setActiveRegionId(target);
   }, [follow, payload, mapForSource, activeRegionId]);
 
-  // Auto-switch only when the set of matching regions changes (or follow is
-  // re-enabled), not on every coordinate tick. That way browsing another map
-  // while live stays put until the player actually enters a new region, and a
-  // manually selected layered map (e.g. Lahai Roi) keeps the dot whenever its
-  // bounds contain the coordinate even though the overworld overlaps it.
+  // The graph-aware auto-switch: only move when the current chart has no
+  // matching region at all. With overlapping layered maps (many regions share
+  // one coordinate space) the current chart almost always has a match, so a
+  // fresh coordinate never overrides the player's choice or the scene lock.
   const lastMatchKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!follow || payload === null) {
@@ -344,6 +343,12 @@ export default function App() {
     const key = [...sourceRegions].sort().join("|");
     if (lastMatchKeyRef.current === key) return;
     lastMatchKeyRef.current = key;
+    if (sourceRegions.length > 1) {
+      // Several layered maps claim this coordinate and the minimap detector is
+      // not confident yet. Guessing would yank the chart (and overwrite the
+      // saved choice) every few seconds, so keep what the player picked.
+      return;
+    }
     const current = activeRegionId
       ? regions.find((item) => item.region === activeRegionId)
       : undefined;
