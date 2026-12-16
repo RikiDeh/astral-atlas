@@ -389,7 +389,7 @@ class SceneLock:
         *,
         confirm: int = 3,
         release: int = 6,
-        margin: float = 0.06,
+        margin: float = 0.12,
     ) -> None:
         self.confirm = max(1, int(confirm))
         self.release = max(1, int(release))

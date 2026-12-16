@@ -133,3 +133,31 @@ def test_read_finds_readout_when_box_is_shifted() -> None:
     read = reader.read(band, (0, 1000 - pad))
     assert read.coord is not None
     assert (round(read.coord.x), round(read.coord.y)) == (-6996, -733)
+
+
+def test_parse_triple_keeps_z_and_defaults_it() -> None:
+    from tracker.ctc import parse_triple
+
+    assert parse_triple("-426,-5809,371") == (-426, -5809, 371)
+    assert parse_triple("-261,15") == (-261, 15, 0)
+    assert parse_triple("61,15,-58") == (61, 15, -58)
+    assert parse_triple("-426,--5809") is None
+    assert parse_triple("999999,1,2") is None
+
+
+def test_read_keeps_the_x_sign_across_channels() -> None:
+    """The grey channel can drop the leading minus; min(R,G,B) keeps it."""
+    if not DEFAULT_MODEL.is_file():
+        pytest.skip("CTC model not downloaded")
+    import cv2
+
+    frame = ROOT / "assets" / "sample_screen.png"
+    if not frame.is_file():
+        pytest.skip("sample frame not available")
+    image = cv2.imread(str(frame))
+    reader = CtcReader(DEFAULT_MODEL, (1920, 1080))
+    read = reader.read(image[1000:1080, 0:440], (0, 1000))
+    assert read.coord is not None
+    assert read.coord.x == -6996
+    assert read.coord.y == -733
+    assert read.coord.z == -231

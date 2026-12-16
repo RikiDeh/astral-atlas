@@ -181,6 +181,24 @@ def parse_readout(text: str) -> tuple[int, int] | None:
     return x, y
 
 
+def parse_triple(text: str) -> tuple[int, int, int] | None:
+    """Like :func:`parse_readout` but always returns ``(x, y, z)``.
+
+    ``z`` is ``0`` when the model only emitted two fields; the HUD's altitude
+    is not used for map placement anyway.
+    """
+    parts = [part for part in text.strip().split(",") if part]
+    if len(parts) not in (2, 3):
+        return None
+    if not all(_INT_RE.fullmatch(part) for part in parts):
+        return None
+    x, y = int(parts[0]), int(parts[1])
+    z = int(parts[2]) if len(parts) == 3 else 0
+    if abs(x) > MAX_ABS_WORLD or abs(y) > MAX_ABS_WORLD:
+        return None
+    return x, y, z
+
+
 class CtcReader:
     """Coordinate reader backed by IMAO's CTC model (single-line, ~1 ms)."""
 
@@ -241,13 +259,14 @@ class CtcReader:
 
         # The nominal box comes from a reference layout; the game's UI scale
         # and the chat line above the readout can shift the text by a few
-        # pixels. Try the nominal crop first, then nearby offsets, and keep the
-        # first parseable read with the highest confidence. The model is ~1 ms
-        # per pass, so five extra crops are still cheap at 2 fps.
-        best: tuple[str, float, tuple[int, int]] | None = None
-        best_offset: tuple[str, float, tuple[int, int]] | None = None
+        # pixels. Scan a small vertical window and vote per field: each crop
+        # yields X, Y and Z, and the most common value per field wins, weighted
+        # by confidence. The leading minus of X is the fragile part (a grey
+        # channel often drops it while min(R,G,B) keeps it), so combining many
+        # crops is far safer than trusting a single best-looking read.
+        votes: list[tuple[tuple[int, int, int], float]] = []
         last_text, last_prob = "", 0.0
-        for shift in (0, -2, 2, -4, 4):
+        for shift in (0, -2, 2, -4, 4, -6, 6):
             y = y0 + shift
             if y < 0 or y + strip > band_bgr.shape[0]:
                 continue
@@ -266,23 +285,31 @@ class CtcReader:
                     prepared = enhance_lab(prepared)
                 text, prob = decode_ctc(self._run(prepared))
                 last_text, last_prob = text, prob
-                pair = parse_readout(text)
-                if pair is None:
+                if prob < MIN_FALLBACK_CONFIDENCE:
                     continue
-                if prob >= MIN_CONFIDENCE:
-                    if best_offset is None or prob > best_offset[1]:
-                        best_offset = (text, prob, pair)
+                triple = parse_triple(text)
+                if triple is None:
                     continue
-                if best is None or prob > best[1]:
-                    best = (text, prob, pair)
-            if best_offset is not None and best_offset[1] >= 0.99:
-                # A near-perfect read on this offset; no need to scan further.
-                break
+                votes.append((triple, float(prob)))
 
-        if best_offset is not None:
-            coord = WorldCoordinate(float(best_offset[2][0]), float(best_offset[2][1]), 0.0)
-            return BandRead(coord, best_offset[0], "", best_offset[1])
-        if best is not None and best[1] >= MIN_FALLBACK_CONFIDENCE:
-            coord = WorldCoordinate(float(best[2][0]), float(best[2][1]), 0.0)
-            return BandRead(coord, best[0], "", best[1])
-        return BandRead(None, last_text, "", last_prob)
+        if not votes:
+            return BandRead(None, last_text, "", last_prob)
+
+        def field_vote(index: int) -> tuple[int, float]:
+            weights: dict[int, float] = {}
+            for triple, prob in votes:
+                weights[triple[index]] = weights.get(triple[index], 0.0) + prob
+            value, weight = max(weights.items(), key=lambda item: item[1])
+            return value, weight
+
+        x, xw = field_vote(0)
+        y, yw = field_vote(1)
+        z, _ = field_vote(2)
+        total = sum(prob for _, prob in votes)
+        confidence = min(1.0, (xw + yw) / (2.0 * total / 3.0)) if total else 0.0
+        text = f"{x},{y},{z}"
+        if confidence < MIN_FALLBACK_CONFIDENCE:
+            return BandRead(None, text, "", confidence)
+        return BandRead(
+            WorldCoordinate(float(x), float(y), float(z)), text, "", confidence
+        )
