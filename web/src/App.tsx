@@ -254,10 +254,13 @@ export default function App() {
     [markers, selectedId],
   );
 
+  // The index groups by the catalog's filter group (Enemies, Gatherables…)
+  // when the marker has one, falling back to the legacy category.
   const categories: CategoryInfo[] = useMemo(() => {
     const counts = new Map<string, number>();
     for (const marker of markers) {
-      counts.set(marker.category, (counts.get(marker.category) ?? 0) + 1);
+      const name = marker.group ?? marker.category;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return [...counts.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
@@ -267,7 +270,8 @@ export default function App() {
   const searchedMarkers = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return markers.filter((marker) => {
-      if (hiddenCategories.has(marker.category)) return false;
+      const group = marker.group ?? marker.category;
+      if (hiddenCategories.has(group)) return false;
       if (!needle) return true;
       const haystack =
         `${marker.name} ${marker.category} ${marker.description ?? ""}`.toLowerCase();

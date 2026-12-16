@@ -1,4 +1,15 @@
-/** Pre-rendered crisp SVG-to-Image sprites for Canvas marker rendering. */
+/** Crisp marker sprites for Canvas rendering.
+
+Two sources, in order of preference:
+
+1. The original Kuro icon for the marker's type (``/icons/<type>.png``),
+   served by the dev/preview server from the git-ignored assets tree.
+2. A drawn fallback per category, so the map still reads on a production
+   build where the game assets are not bundled.
+
+Every sprite is rasterized once into an ``HTMLImageElement`` and cached by
+``type``/``category`` so a map with thousands of marks stays cheap.
+ */
 
 export interface SpriteSet {
   normal: HTMLImageElement;
@@ -61,7 +72,7 @@ function makeSvgImage(svg: string): HTMLImageElement {
   return img;
 }
 
-function buildSpriteSet(category: string, onLoad: () => void): SpriteSet {
+function buildFallbackSet(category: string, onLoad: () => void): SpriteSet {
   const meta = CATEGORY_META[category] ?? CATEGORY_META.Other;
 
   const render = (bg: string, stroke: string, strokeWidth: number, opacity: number) => {
@@ -81,13 +92,42 @@ function buildSpriteSet(category: string, onLoad: () => void): SpriteSet {
   };
 }
 
-const spriteCache = new Map<string, SpriteSet>();
+const iconCache = new Map<string, HTMLImageElement>();
+const fallbackCache = new Map<string, SpriteSet>();
 
-export function getCategorySprites(category: string, onLoad: () => void): SpriteSet {
-  let entry = spriteCache.get(category);
-  if (!entry) {
-    entry = buildSpriteSet(category, onLoad);
-    spriteCache.set(category, entry);
+function loadIcon(src: string): HTMLImageElement {
+  let image = iconCache.get(src);
+  if (!image) {
+    image = new Image();
+    image.src = src;
+    iconCache.set(src, image);
   }
-  return entry;
+  return image;
+}
+
+/**
+ * Sprite set for one marker. ``type``/``icon`` come from the marker payload;
+ * when the original icon is available it is used for the normal and selected
+ * states while found marks stay dimmed.
+ */
+export function getMarkerSprites(
+  marker: { type?: string; icon?: string; category: string },
+  onLoad: () => void,
+): SpriteSet {
+  const fallbackKey = marker.category;
+  let fallback = fallbackCache.get(fallbackKey);
+  if (!fallback) {
+    fallback = buildFallbackSet(marker.category, onLoad);
+    fallbackCache.set(fallbackKey, fallback);
+  }
+  if (!marker.icon) return fallback;
+
+  const src = `/${marker.icon}`;
+  const icon = loadIcon(src);
+  if (!icon.complete) icon.addEventListener("load", onLoad, { once: true });
+  return {
+    normal: icon,
+    collected: fallback.collected,
+    selected: icon,
+  };
 }

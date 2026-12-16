@@ -32,6 +32,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tracker.coordinates import game_to_pixel  # noqa: E402
+from tracker.marker_catalog import TypeInfo, build_type_info, icon_ids  # noqa: E402
 from tracker.preprocess import MODES, PreprocessParams, save_preprocessed_map  # noqa: E402
 from tracker.tiles import build_tile_pyramid  # noqa: E402
 
@@ -315,6 +316,7 @@ def export_region_markers(
     zh_to_en: dict[str, str],
     stitch_meta: dict[str, Any],
     out_markers: Path,
+    type_info: dict[str, TypeInfo] | None = None,
 ) -> int:
     state = int(region["frame"])
     origin_x, origin_y = origins.get(state, (0.0, 0.0))
@@ -361,16 +363,21 @@ def export_region_markers(
                 if not raw_desc or has_cjk(raw_desc)
                 else raw_desc
             )
-            exported.append(
-                {
-                    "id": mid,
-                    "name": display_name,
-                    "category": category,
-                    "x": round(px_x, 2),
-                    "y": round(px_y, 2),
-                    "description": desc,
-                }
-            )
+            info = type_info.get(type_id) if type_info else None
+            mark = {
+                "id": mid,
+                "name": info.label if info and info.label else display_name,
+                "category": category,
+                "x": round(px_x, 2),
+                "y": round(px_y, 2),
+                "description": desc,
+            }
+            if info is not None:
+                mark["type"] = type_id
+                mark["group"] = info.group
+                if info.icon:
+                    mark["icon"] = info.icon
+            exported.append(mark)
 
     out_markers.parent.mkdir(parents=True, exist_ok=True)
     out_markers.write_text(
@@ -493,6 +500,12 @@ def main(argv: list[str] | None = None) -> int:
     origins = load_scene_origins(calibrations_data)
     filter_lookup = build_filter_lookup(filter_items_data)
     zh_to_en = build_zh_to_en_map(cache_dir, refresh=args.refresh_meta)
+    marker_icons_dir = ROOT / "assets" / "marker_icons"
+    type_info = build_type_info(
+        filter_items_data,
+        zh_to_en,
+        icon_ids(marker_icons_dir),
+    )
 
     if args.list or not args.region:
         print(f"\nAvailable regions (resourceVersion={resource_version}):")
@@ -554,6 +567,7 @@ def main(argv: list[str] | None = None) -> int:
             zh_to_en=zh_to_en,
             stitch_meta=stitch_meta,
             out_markers=out_markers,
+            type_info=type_info,
         )
         print(f"Exported {count} markers -> {out_markers}")
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import { toLatLng } from "../lib/mapCoords";
-import { getCategorySprites, type SpriteSet } from "../lib/markerSprites";
+import { getMarkerSprites, type SpriteSet } from "../lib/markerSprites";
 import type { MapMarker, TrackState } from "../lib/types";
 
 const MAX_VISIBLE_MARKERS = 700;
@@ -123,6 +123,9 @@ export function MapCanvas({
   const onTileErrorRef = useRef(onTileError);
   const markerRefsRef = useRef<Map<string, SpriteCircleMarker>>(new Map());
   const markerCategoryRef = useRef<Map<string, string>>(new Map());
+  const markerMetaRef = useRef<
+    Map<string, { type?: string; icon?: string; category: string }>
+  >(new Map());
   const rendererRef = useRef<L.Canvas | null>(null);
   const compactMarkersRef = useRef(false);
   const [mapVersion, setMapVersion] = useState(0);
@@ -144,7 +147,8 @@ export function MapCanvas({
   positionRef.current = position;
 
   const applyMarkerSprite = useCallback((marker: SpriteCircleMarker, id: string, category: string) => {
-    const sprites: SpriteSet = getCategorySprites(category, () => {
+    const meta = markerMetaRef.current.get(id) ?? { category };
+    const sprites: SpriteSet = getMarkerSprites(meta, () => {
       for (const item of markerRefsRef.current.values()) item.redraw();
     });
     const compact = compactMarkersRef.current;
@@ -461,6 +465,8 @@ export function MapCanvas({
     layer.clearLayers();
     markerRefsRef.current.clear();
     markerCategoryRef.current.clear();
+    markerMetaRef.current.clear();
+    markerMetaRef.current.clear();
 
     const renderer = rendererRef.current ?? undefined;
     for (const item of candidates) {
@@ -476,6 +482,11 @@ export function MapCanvas({
       marker.addTo(layer);
       markerRefsRef.current.set(item.id, marker);
       markerCategoryRef.current.set(item.id, item.category);
+      markerMetaRef.current.set(item.id, {
+        type: item.type,
+        icon: item.icon,
+        category: item.category,
+      });
       applyMarkerSprite(marker, item.id, item.category);
     }
   }, [applyMarkerSprite, maxZoom]);

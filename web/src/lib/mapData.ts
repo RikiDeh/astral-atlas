@@ -90,6 +90,9 @@ function sanitizeMarker(
     y,
     description:
       typeof record.description === "string" ? record.description : undefined,
+    type: typeof record.type === "string" ? record.type : undefined,
+    group: typeof record.group === "string" ? record.group : undefined,
+    icon: typeof record.icon === "string" ? record.icon : undefined,
   };
 }
 

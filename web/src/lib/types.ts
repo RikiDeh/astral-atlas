@@ -63,6 +63,12 @@ export interface MapMarker {
   x: number;
   y: number;
   description?: string;
+  /** Kuro marker type id (e.g. ``320000510``). */
+  type?: string;
+  /** Filter group from the catalog (Enemies, Chests, Gatherables ...). */
+  group?: string;
+  /** Icon path served from /icons/ when available. */
+  icon?: string;
 }
 
 export interface MapManifest {
