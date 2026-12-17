@@ -179,6 +179,42 @@ def test_detector_ranks_the_matching_tiles_first(tmp_path) -> None:
     assert scores[1].distance - scores[0].distance > 0.05
 
 
+def test_detector_reuses_cached_tiles_between_frames(tmp_path, monkeypatch) -> None:
+    tiles = tmp_path / "tiles"
+    _write_map(tiles, 906, (60, 140, 48))
+    _write_map(tiles, 8, (240, 242, 245))
+
+    detector = LayeredSceneDetector(tiles, scale=2)
+    # The default cache must hold every tile one score needs for a handful of
+    # candidate regions, otherwise every frame re-decodes the same PNGs.
+    assert detector.sampler.cache_size >= 40
+
+    import tracker.scene as scene_module
+
+    original = scene_module.read_image
+    reads = 0
+
+    def counted(path, flags=None):
+        nonlocal reads
+        reads += 1
+        return original(path, flags)
+
+    monkeypatch.setattr(scene_module, "read_image", counted)
+    lush = _meta("lahai", 906)
+    snow = _meta("roysurface", 8)
+    sample = detector.sampler.sample(lush, 500, 500, 180)
+    assert sample is not None
+    minimap = cv2.resize(sample[0], (158, 158), interpolation=cv2.INTER_AREA)
+    candidates = [(lush, 500.0, 500.0), (snow, 500.0, 500.0)]
+
+    detector.score(minimap, candidates)
+    first_reads = reads
+    assert first_reads > 0
+
+    detector.score(minimap, candidates)
+    assert reads == first_reads
+
+
 def test_detector_skips_candidates_without_tiles(tmp_path) -> None:
     tiles = tmp_path / "tiles"
     _write_map(tiles, 906, (60, 140, 48))

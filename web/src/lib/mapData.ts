@@ -1,4 +1,10 @@
-import type { MapManifest, MapMarker, MapRegion, RegionMember } from "./types";
+import type {
+  HudToChart,
+  MapManifest,
+  MapMarker,
+  MapRegion,
+  RegionMember,
+} from "./types";
 
 export const FALLBACK_MANIFEST: MapManifest = {
   width: 1920,
@@ -156,6 +162,32 @@ function sanitizeMembers(value: unknown, region: string): RegionMember[] {
   return [{ region, offsetX: 0, offsetY: 0 }];
 }
 
+function sanitizeAffine(value: unknown): HudToChart | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  const matrix = record.A;
+  const offset = record.t;
+  if (
+    !Array.isArray(matrix) ||
+    matrix.length !== 2 ||
+    !matrix.every(
+      (row) => Array.isArray(row) && row.length === 2 && row.every((n) => finiteNumber(n) !== null),
+    ) ||
+    !Array.isArray(offset) ||
+    offset.length !== 2 ||
+    !offset.every((n) => finiteNumber(n) !== null)
+  ) {
+    return undefined;
+  }
+  return {
+    A: [
+      [matrix[0][0] as number, matrix[0][1] as number],
+      [matrix[1][0] as number, matrix[1][1] as number],
+    ],
+    t: [offset[0] as number, offset[1] as number],
+  };
+}
+
 function sanitizeRegion(value: unknown): MapRegion | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -204,6 +236,7 @@ function sanitizeRegion(value: unknown): MapRegion | null {
     markerCount:
       typeof record.markerCount === "number" ? record.markerCount : undefined,
     members: sanitizeMembers(record.members, region),
+    hudToChart: sanitizeAffine(record.hudToChart),
   };
 }
 

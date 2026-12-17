@@ -269,7 +269,7 @@ class PortalBackend(CaptureBackend):
             [region.x, region.y, region.width, region.height] if region is not None else None
         )
         self._send({"cmd": "grab", "crop": crop})
-        width, height, _sequence = decode_header(
+        width, height, sequence = decode_header(
             self._read_exact(HEADER_SIZE, self.grab_timeout)
         )
         if width == 0 or height == 0:
@@ -278,7 +278,12 @@ class PortalBackend(CaptureBackend):
         expected = width * height * 3
         payload = self._read_exact(expected, self.grab_timeout)
         image = np.frombuffer(payload, dtype=np.uint8).reshape((height, width, 3)).copy()
-        return CaptureFrame(image=image, timestamp=timestamp(), region=region)
+        return CaptureFrame(
+            image=image,
+            timestamp=timestamp(),
+            region=region,
+            sequence=int(sequence),
+        )
 
     def screen_size(self) -> Size:
         self._ensure_started()

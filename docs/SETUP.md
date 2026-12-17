@@ -474,9 +474,10 @@ Opsi penting:
 | `--reader` | `auto` | `auto` memakai CTC bila model ada, `rapid` memaksa RapidOCR |
 | `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
 | `--fps` | `2` | 1–3 cukup; OCR CTC ~1 ms/frame |
-| `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; deteksi minimap biasanya sudah memilih scene yang benar) |
-| `--tiles` | `assets/kuro_cache/tiles` | Cache tile Kuro yang dipakai mencocokkan minimap; bila folder tidak ada, deteksi scene otomatis mati |
-| `--no-scene` | mati | Matikan deteksi scene dari minimap (kembali ke overworld-first murni) |
+| `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; hanya relevan bila koordinat cocok ke beberapa layered map) |
+| `--tiles` | `assets/kuro_cache/tiles` | Cache tile Kuro yang dipakai detektor scene minimap (opsional) |
+| `--scene` | mati | Nyalakan detektor palet minimap (eksperimental; default mati) |
+| `--no-scene` | — | Alias lama untuk memastikan detektor mati |
 | `--debug` | mati | Tampilkan teks hasil OCR |
 
 ### Cara membaca koordinat
@@ -485,21 +486,22 @@ Opsi penting:
   `min(width/1600, height/900)`; tidak ada resolusi yang di-hardcode.
 - Model CTC dilatih pada font HUD ini. Dua channel dicoba: luminance dan
   `min(R,G,B)` (latar hangat/terang tidak menenggelamkan teks abu-abu).
-- Proyeksi memakai grid tile Kuro yang sama dengan importer marker:
-  `px = (x/850 + 1 - min_tile_x) * 1024`,
-  `py = (max_tile_y + y/850) * 1024`.
+- Proyeksi memakai affine `hud_to_chart` per peta (diturunkan dari chart
+  appsample). Untuk scene yang punya data kalibrasi IMAO
+  (`scene-calibrations.json`), skala in-game hasil kalibrasi dipakai
+  menggantikan konstanta grid lama `1024/850`; sisanya tetap memakai grid tile
+  Kuro (`px = (x/850 + 1 - min_tile_x) * 1024`, `py = (max_tile_y + y/850) * 1024`).
 - Panel Signal menampilkan **East/South dari HUD** (angka yang sama dengan
   in-game), bukan piksel peta. Payload WebSocket menyimpan keduanya: `world`
   berisi bacaan HUD, sedangkan `x`/`y` adalah piksel untuk menempatkan dot.
-- Payload WebSocket menyertakan `matches` (semua region yang memuat koordinat)
-  dan `scene`. Koordinat layered map seperti Lahai Roi (frame 906) tumpang
-  tindih dengan Frostlands Surface (frame 8), jadi angka HUD saja tidak cukup:
-  tracker memotong minimap HUD (kiri-atas), membandingkan warna/paletanya
-  dengan patch tile setiap kandidat, lalu mengunci scene setelah beberapa frame
-  sepakat (`scene.region`, `scene.margin`, `scene.scores`). Peta di UI
-  mengikuti `scene`, dan dot hanya tampil di scene itu.
-- Deteksi scene butuh dua kandidat atau lebih; bila koordinat hanya cocok ke
-  satu region, `scene` bernilai `null` dan region itu yang dipakai.
+- Payload WebSocket menyertakan `matches` (semua peta yang memuat koordinat).
+  Koordinat layered map seperti Lahai Roi (frame 906) tumpang tindih dengan
+  Frostlands Surface (frame 8), jadi angka HUD saja tidak cukup untuk memilih
+  layer: UI hanya berpindah peta otomatis bila koordinat cocok ke **satu**
+  peta; bila beberapa layered map berbagi koordinat, peta pilihan user
+  dipertahankan. Detektor palet minimap (`--scene`) eksperimental dan mati
+  default; bila dinyalakan, ia mengisi `scene` (`region`, `margin`, `scores`)
+  setelah beberapa frame sepakat.
 - Gate meminta dua frame yang sama sebelum lock pertama, lalu menahan posisi
   terakhir selama 6 detik bila pembacaan gagal (menu, flash, transisi).
 
@@ -510,7 +512,7 @@ Opsi penting:
 | `CTC model not found` | Jalankan `python scripts/fetch_ctc_model.py` |
 | `onnxruntime is required` | `pip install onnxruntime` lalu ulangi |
 | Teks terbaca tapi region `None` | Pastikan aset region lengkap; `--debug` untuk melihat angka |
-| Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Peta layered kini dipilih otomatis dari minimap (lihat baris **Layer** di panel Signal). Kalau meleset, pilih peta manual di pemilih peta atau jalankan tracker dengan `--frame 906`; `--no-scene` mematikan deteksi otomatis. |
+| Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Peta layered yang berbagi koordinat dengan overworld tidak ditebak otomatis; pilih peta yang benar di pemilih peta (pilihanmu diingat). Untuk memaksa scene lewat CLI, pakai `--frame 906`. |
 | OCR sering gagal | Pastikan UI koordinat aktif di pengaturan game; coba `--reader rapid` |
 | Frame rate berat di PC lemah | Turunkan `--fps 1` dan tutup UI berat; model CTC tetap ringan |
 

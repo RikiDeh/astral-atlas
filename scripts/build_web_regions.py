@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
-"""Build browser-ready web maps (tile pyramids + markers + map index).
+"""Build browser-ready web maps from the appsample cache.
 
-Final maps are grouped like a normal interactive world map:
+The appsample interactive map ships 15 charts (Huanglong / Tethys' Deep /
+Rinascita / Riccioli Islands / ... / Simulacrum Nexus).  Their high-resolution
+charts were stitched from the max-zoom tiles and aligned to the game's HUD
+world coordinates by ``scripts/align_appsample_regions.py``.  This script turns
+that cache into everything the web UI and tracker need:
 
-* **Huanglong** — Jinzhou + Mengzhou stitched into one large canvas.
-* **Rinascita** — Ragunna + Septimont stitched into one large canvas.
-* **Frostlands Surface**, **Black Shores** and the layered sub-maps (Lahai Roi,
-  Dimmr Plains, Vault Underground, Avinoleum, Fabricatorium of the Deep, Tethys'
-  Deep, Time Rift Ruins, Mengshu Tianluo) stay separate.
-
-Source maps in ``assets/maps/<region>.png`` stay untouched (the coordinate
-tracker resolves against them); combined canvases are cached in
-``assets/maps/unified/``. Each entry in ``web/public/regions.json`` carries
-``members`` with pixel offsets so the UI can place a tracker match from any
-member region on the combined canvas.
+* ``web/public/tiles/<slug>/...``  - Leaflet XYZ tile pyramids
+* ``web/public/markers/<slug>.json`` - markers in chart pixels (appsamples names,
+  types and icons)
+* ``web/public/regions.json`` - the 15-map catalog with each chart's
+  ``hudToChart`` affine transform and member list
+* ``assets/appsample_cache/maps/<slug>_meta.json`` + ``<slug>_mask.png`` -
+  tracker manifests used to resolve HUD coordinates against applesample charts
 
 Examples:
     python scripts/build_web_regions.py --all
-    python scripts/build_web_regions.py --regions huanglong,lahai
-    python scripts/build_web_regions.py --regions huanglong --refresh
+    python scripts/build_web_regions.py --regions main,lahai
+    python scripts/build_web_regions.py --all --skip-tiles
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -42,458 +42,489 @@ from tracker.tiles import build_tile_pyramid  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
 
-TILE_SIZE = 1024
-OCEAN_RGB = (4, 38, 52)
-IMAGERY_MIN_BYTES = 100_000  # Kuro placeholder tiles are ~22-56 KB
+CACHE = ROOT / "assets" / "appsample_cache"
+CHARTS = CACHE / "charts"
+ALIGNMENTS = CACHE / "alignments_regions.json"
+MARKERS_SOURCE = CACHE / "markers.json"
+REGION_NAMES = CACHE / "region_names.json"
+MAP_CATEGORIES = CACHE / "map_categories.json"
+LEGACY_MAPS = ROOT / "assets" / "maps"
+CALIBRATIONS = ROOT / "assets" / "kuro_cache" / "scene-calibrations.json"
 
-# Ordered UI catalog. Overworld regions that share the frame-8 tile grid are
-# combined per continent; layered/sub-map scenes use their own local grid and
-# stay separate.
-MAP_CATALOG: list[dict[str, Any]] = [
-    # Ordered like the official world map: Huanglong, Black Shores, Rinascita,
-    # Roy Icefield. Within a continent the overworld comes first, then its
-    # layered sub-maps.
-    {
-        "id": "huanglong",
-        "label": "Huanglong",
-        "group": "Huanglong",
-        "kind": "overworld",
-        "members": ["jinzhou", "mengzhou"],
-    },
-    {
-        "id": "mengshutianluo",
-        "label": "Mengshu Tianluo",
-        "group": "Huanglong",
-        "kind": "subworld",
-        "members": ["mengshutianluo"],
-    },
-    {
-        "id": "blackshores",
-        "label": "Black Shores",
-        "group": "Black Shores",
-        "kind": "overworld",
-        "members": ["blackshores"],
-    },
-    {
-        "id": "tethys",
-        "label": "Tethys' Deep",
-        "group": "Black Shores",
-        "kind": "subworld",
-        "members": ["tethys"],
-    },
-    {
-        "id": "timeriftruins",
-        "label": "Time Rift Ruins",
-        "group": "Black Shores",
-        "kind": "subworld",
-        "members": ["timeriftruins"],
-    },
-    {
-        "id": "rinascita",
-        "label": "Rinascita",
-        "group": "Rinascita",
-        "kind": "overworld",
-        "members": ["laguna", "qiqiu"],
-    },
-    {
-        "id": "lowervault",
-        "label": "Vault Underground",
-        "group": "Rinascita",
-        "kind": "subworld",
-        "members": ["lowervault"],
-    },
-    {
-        "id": "avinoleum",
-        "label": "Avinoleum",
-        "group": "Rinascita",
-        "kind": "subworld",
-        "members": ["avinoleum"],
-    },
-    {
-        "id": "fabricatorium",
-        "label": "Fabricatorium of the Deep",
-        "group": "Rinascita",
-        "kind": "subworld",
-        "members": ["fabricatorium"],
-    },
-    {
-        "id": "roysurface",
-        "label": "Frostlands Surface",
-        "group": "Roy Icefield",
-        "kind": "overworld",
-        "members": ["roysurface"],
-    },
-    {
-        "id": "lahai",
-        "label": "Lahai Roi",
-        "group": "Roy Icefield",
-        "kind": "subworld",
-        "members": ["lahai"],
-    },
-    {
-        "id": "darkplain",
-        "label": "Dimmr Plains",
-        "group": "Roy Icefield",
-        "kind": "subworld",
-        "members": ["darkplain"],
-    },
+# Legacy Kuro tile grid scale (1024 px per 850 world units). The IMAO
+# per-scene calibrations measure the real in-game scale, which differs from
+# this constant by a few tenths of a percent (up to ~2 m per 1000 units on
+# Mengshu Tianluo). The builder folds that correction into the chart affine.
+LEGACY_PX_PER_HUD = 1024.0 / 850.0
+
+MASK_SIZE = 256
+MASK_THRESHOLD = 12  # chart background around tiles is pure black (max <= 10)
+
+# Ordered UI catalog: the exact appsample map list and labels.
+# slug -> (mid, kind)
+CATALOG: list[tuple[str, int, str]] = [
+    ("main", 1, "overworld"),
+    ("tethys", 2, "subworld"),
+    ("rinascita", 3, "overworld"),
+    ("riccioli", 4, "overworld"),
+    ("vault", 5, "subworld"),
+    ("beohr", 6, "overworld"),
+    ("avinoleum", 7, "subworld"),
+    ("septimont", 8, "overworld"),
+    ("fabricatorium", 9, "subworld"),
+    ("sanguis", 10, "overworld"),
+    ("lahai", 30, "subworld"),
+    ("roya", 31, "overworld"),
+    ("dimmr", 33, "subworld"),
+    ("mengzhou", 35, "overworld"),
+    ("simulacrum", 37, "subworld"),
 ]
 
-CATALOG_BY_ID: dict[str, dict[str, Any]] = {entry["id"]: entry for entry in MAP_CATALOG}
-MEMBER_ALIASES: dict[str, str] = {}
-for _entry in MAP_CATALOG:
-    for _member in _entry["members"]:
-        MEMBER_ALIASES.setdefault(_member, _entry["id"])
+# appsample marker category labels (from the site localization: category.*).
+CATEGORY_LABELS: dict[str, str] = {
+    "featured": "Featured",
+    "battle": "Battle",
+    "material": "Ascension Material",
+    "mineral": "Mineral",
+    "monster": "Monster",
+    "others": "Others",
+}
+CATEGORY_ORDER = ("featured", "battle", "material", "mineral", "monster", "others")
+
+# Fallback when a map's own category table does not mention a type (only a few
+# markers, e.g. z9 in Vault Underground, fall here).
+GLOBAL_FEATURED = {
+    "z1", "z2", "z3", "z4", "z6", "z7", "z10", "z11", "z12", "z13", "z14",
+    "z17", "z18", "z19", "z20", "z164",
+}
+GLOBAL_BATTLE = {"z8", "z9", "z251"}
+GLOBAL_MATERIAL = {
+    "z101", "z102", "z103", "z104", "z105", "z106", "z107", "z108", "z162", "z163",
+}
+GLOBAL_MINERAL = {"z401", "z402", "z403", "z404", "z405"}
 
 
-def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+def _icon_name(type_id: str, raw_type: str) -> str:
+    """Approximate appsample's Leaflet icon URL rule."""
+    if type_id in {"z1", "z2"}:
+        return type_id
+    if raw_type and raw_type != type_id:
+        return f"{raw_type}-pin"
+    return f"{type_id}-pin"
 
 
-def _load_meta(maps_dir: Path, region: str) -> dict[str, Any]:
-    path = maps_dir / f"{region}_meta.json"
-    if not path.is_file():
-        raise SystemExit(f"missing region manifest: {path}")
-    return _read_json(path)
+def _global_group(type_id: str) -> str:
+    if type_id in GLOBAL_FEATURED:
+        return "Featured"
+    if type_id in GLOBAL_BATTLE:
+        return "Battle"
+    if type_id in GLOBAL_MATERIAL:
+        return "Ascension Material"
+    if type_id in GLOBAL_MINERAL:
+        return "Mineral"
+    try:
+        number = int(type_id.lstrip("z"))
+    except ValueError:
+        return "Others"
+    if 201 <= number <= 254:
+        return "Monster"
+    return "Others"
 
 
-def _combined_bounds(metas: list[dict[str, Any]]) -> dict[str, int]:
-    return {
-        "minX": min(int(meta["minX"]) for meta in metas),
-        "maxX": max(int(meta["maxX"]) for meta in metas),
-        "minY": min(int(meta["minY"]) for meta in metas),
-        "maxY": max(int(meta["maxY"]) for meta in metas),
-    }
-
-
-def _stitch_cached_tiles(
-    frame: int,
-    bounds: dict[str, int],
-    cache_dir: Path,
-    out_image: Path,
-) -> tuple[int, int, int]:
-    """Stitch valid cached Kuro tiles in the combined tile bounds."""
-    min_x, max_x = bounds["minX"], bounds["maxX"]
-    min_y, max_y = bounds["minY"], bounds["maxY"]
-    width = (max_x - min_x + 1) * TILE_SIZE
-    height = (max_y - min_y + 1) * TILE_SIZE
-    canvas = Image.new("RGB", (width, height), OCEAN_RGB)
-    tile_dir = cache_dir / "tiles" / str(frame)
-    valid = 0
-    for tx in range(min_x, max_x + 1):
-        for ty in range(min_y, max_y + 1):
-            path = tile_dir / f"{frame}_{tx}_{ty}.png"
-            if not path.is_file() or path.stat().st_size < IMAGERY_MIN_BYTES:
-                continue
-            with Image.open(path) as tile_img:
-                arr = np.array(tile_img.convert("RGBA"))
-            black_pad = (arr[:, :, 3] > 0) & (
-                arr[:, :, 0].astype(np.uint16)
-                + arr[:, :, 1].astype(np.uint16)
-                + arr[:, :, 2].astype(np.uint16)
-                <= 10
-            )
-            arr[black_pad, 0] = OCEAN_RGB[0]
-            arr[black_pad, 1] = OCEAN_RGB[1]
-            arr[black_pad, 2] = OCEAN_RGB[2]
-            tile_rgba = Image.fromarray(arr, mode="RGBA")
-            px = (tx - min_x) * TILE_SIZE
-            py = (max_y - ty) * TILE_SIZE
-            canvas.paste(tile_rgba, (px, py), tile_rgba)
-            valid += 1
-    if valid == 0:
-        raise SystemExit(
-            f"no cached imagery tiles for frame {frame} in {tile_dir}; "
-            "run scripts/import_kuro_assets.py --region all first"
-        )
-    out_image.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out_image, format="PNG", compress_level=3)
-    return width, height, valid
-
-
-def _merge_members(
-    entry: dict[str, Any],
-    maps_dir: Path,
-    refresh: bool,
-    cache_dir: Path,
-) -> dict[str, Any]:
-    """Build (or reuse) the unified PNG/markers/meta for a multi-member map."""
-    region_id = entry["id"]
-    member_ids: list[str] = entry["members"]
-    metas = {member: _load_meta(maps_dir, member) for member in member_ids}
-    frames = {int(meta.get("frame", 0)) for meta in metas.values()}
-    if len(frames) != 1:
-        raise SystemExit(f"{region_id}: members span multiple frames: {sorted(frames)}")
-    frame = frames.pop()
-    bounds = _combined_bounds(list(metas.values()))
-    offsets = [
-        {
-            "region": member,
-            "offsetX": (int(metas[member]["minX"]) - bounds["minX"]) * TILE_SIZE,
-            "offsetY": (bounds["maxY"] - int(metas[member]["maxY"])) * TILE_SIZE,
-        }
-        for member in member_ids
-    ]
-
-    unified_dir = maps_dir / "unified"
-    out_png = unified_dir / f"{region_id}.png"
-    out_markers = unified_dir / f"{region_id}_markers.json"
-    out_meta = unified_dir / f"{region_id}_meta.json"
-
-    expected_meta = {
-        "region": region_id,
-        "frame": frame,
-        "width": (bounds["maxX"] - bounds["minX"] + 1) * TILE_SIZE,
-        "height": (bounds["maxY"] - bounds["minY"] + 1) * TILE_SIZE,
-        **bounds,
-    }
-
-    def _up_to_date() -> bool:
-        if refresh or not out_png.is_file() or not out_markers.is_file() or not out_meta.is_file():
-            return False
-        try:
-            existing = _read_json(out_meta)
-        except (ValueError, OSError):
-            return False
-        for key, value in expected_meta.items():
-            if existing.get(key) != value:
-                return False
-        if existing.get("members") != offsets:
-            return False
-        built_at = min(out_png.stat().st_mtime, out_markers.stat().st_mtime, out_meta.stat().st_mtime)
-        for member in member_ids:
-            source_markers = maps_dir / f"{member}_markers.json"
-            source_meta = maps_dir / f"{member}_meta.json"
-            for source in (source_markers, source_meta):
-                if source.is_file() and source.stat().st_mtime > built_at:
-                    return False
-        return True
-
-    if _up_to_date():
-        return {
-            "image": out_png,
-            "markers": out_markers,
-            "meta": _read_json(out_meta),
-            "members": offsets,
-        }
-
-    started = time.perf_counter()
-    width, height, valid_tiles = _stitch_cached_tiles(frame, bounds, cache_dir, out_png)
-
-    merged: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for offset in offsets:
-        member = offset["region"]
-        source_path = maps_dir / f"{member}_markers.json"
-        if not source_path.is_file():
+def _group_lookup(mid: int, map_categories: dict[str, Any]) -> dict[str, str]:
+    raw = map_categories.get(str(mid), {}).get("category", {})
+    lookup: dict[str, str] = {}
+    for category in CATEGORY_ORDER:
+        values = raw.get(category)
+        if not isinstance(values, list):
             continue
-        for marker in _read_json(source_path):
-            marker_id = str(marker.get("id") or f"{member}-{len(merged)}")
-            if marker_id in seen_ids:
-                continue
-            seen_ids.add(marker_id)
-            exported = dict(marker)
-            exported["id"] = marker_id
-            exported["x"] = round(float(marker["x"]) + offset["offsetX"], 2)
-            exported["y"] = round(float(marker["y"]) + offset["offsetY"], 2)
-            merged.append(exported)
+        label = CATEGORY_LABELS[category]
+        for type_id in values:
+            if isinstance(type_id, str):
+                lookup.setdefault(type_id, label)
+    return lookup
 
-    out_markers.write_text(
-        json.dumps(merged, ensure_ascii=False, indent=2),
+
+def _chart_pixel(
+    lng: float,
+    lat: float,
+    zoom: int,
+    bounds: list[int],
+) -> tuple[float, float]:
+    """Marker lng/lat -> stitched chart pixel using appsample's convention."""
+    ox0, _ox1, _oy0, oy1 = bounds
+    scale = 256.0 * (1 << zoom) / 360.0
+    return lng * scale - ox0 * 256.0, -lat * scale + (oy1 + 1) * 256.0
+
+
+def _write_mask(
+    chart_path: Path,
+    mask_path: Path,
+    points: list[tuple[float, float]],
+) -> None:
+    image = Image.open(chart_path).convert("RGB")
+    chart_width, chart_height = image.size
+    image.thumbnail((MASK_SIZE, MASK_SIZE), Image.Resampling.BILINEAR)
+    width, height = image.size
+    rgb = image.load()
+    mask = Image.new("L", (width, height), 0)
+    out = mask.load()
+    for y in range(height):
+        for x in range(width):
+            r, g, b = rgb[x, y]
+            if max(r, g, b) > MASK_THRESHOLD:
+                out[x, y] = 255
+    # A few markers (e.g. underground Tidal Heritages on Sanguis) sit over
+    # black/unrendered chart area; keep them resolvable by dotting their
+    # locations into the mask.
+    draw = ImageDraw.Draw(mask)
+    radius = 2
+    for px, py in points:
+        mx = int(px / chart_width * width)
+        my = int(py / chart_height * height)
+        draw.ellipse(
+            (mx - radius, my - radius, mx + radius, my + radius),
+            fill=255,
+        )
+    mask_path.parent.mkdir(parents=True, exist_ok=True)
+    mask.save(mask_path, format="PNG", optimize=True)
+
+
+def _calibration_for_frame(
+    frame: int,
+    calibrations: dict[str, Any] | None,
+) -> tuple[float, tuple[float, float]] | None:
+    """Scale ratio and HUD offset for a scene from IMAO's calibration samples.
+
+    Returns ``(ratio, offset)`` so the corrected HUD coordinate is
+    ``ratio * hud + offset``, or ``None`` when the scene has no calibration.
+    The correction is anchored at the centroid of the calibration samples,
+    which keeps the measured scale error without inventing an offset.
+    """
+    if not calibrations:
+        return None
+    scenes = calibrations.get("scenes")
+    if not isinstance(scenes, dict):
+        return None
+    for entry in scenes.values():
+        if not isinstance(entry, dict) or entry.get("state") != frame:
+            continue
+        transform = entry.get("coordinateTransform")
+        samples = entry.get("samples")
+        if not isinstance(transform, dict) or not isinstance(samples, list):
+            continue
+        scale = transform.get("scale")
+        if not isinstance(scale, (int, float)) or scale <= 0:
+            continue
+        ratio = float(scale) / LEGACY_PX_PER_HUD
+        if not samples:
+            return ratio, (0.0, 0.0)
+        mean_x = sum(float(s["game"]["x"]) for s in samples) / len(samples)
+        mean_y = sum(float(s["game"]["y"]) for s in samples) / len(samples)
+        return ratio, (mean_x * (1.0 - ratio), mean_y * (1.0 - ratio))
+    return None
+
+
+def _apply_calibration(
+    hud_to_chart: dict[str, Any],
+    frame: int,
+    calibrations: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Fold the per-scene scale correction into a chart's HUD affine."""
+    correction = _calibration_for_frame(frame, calibrations)
+    if correction is None:
+        return hud_to_chart
+    ratio, offset = correction
+    matrix = hud_to_chart["A"]
+    shift = hud_to_chart["t"]
+    ax = float(matrix[0][0]) * ratio
+    ay = float(matrix[0][1]) * ratio
+    bx = float(matrix[1][0]) * ratio
+    by = float(matrix[1][1]) * ratio
+    # chart = A * (ratio * hud + offset) + t
+    tx = float(matrix[0][0]) * offset[0] + float(matrix[0][1]) * offset[1] + float(shift[0])
+    ty = float(matrix[1][0]) * offset[0] + float(matrix[1][1]) * offset[1] + float(shift[1])
+    return {"A": [[ax, ay], [bx, by]], "t": [tx, ty]}
+
+
+def _legacy_frame(reference_region: str) -> int:
+    path = LEGACY_MAPS / f"{reference_region}_meta.json"
+    if not path.is_file():
+        return 8
+    try:
+        return int(json.loads(path.read_text(encoding="utf-8")).get("frame", 8))
+    except (ValueError, OSError):
+        return 8
+
+
+def _approx_tile_count(width: int, height: int) -> int:
+    ratio = max(width, height) / 256.0
+    max_zoom = max(0, math.ceil(math.log2(ratio))) if ratio > 1 else 0
+    total = 0
+    for zoom in range(max_zoom + 1):
+        factor = 2 ** (max_zoom - zoom)
+        lw = max(1, math.ceil(width / factor))
+        lh = max(1, math.ceil(height / factor))
+        total += math.ceil(lw / 256) * math.ceil(lh / 256)
+    return total
+
+
+def build_chart(
+    slug: str,
+    mid: int,
+    kind: str,
+    *,
+    alignment: dict[str, Any],
+    markers: list[dict[str, Any]],
+    labels: dict[str, str],
+    map_categories: dict[str, Any],
+    calibrations: dict[str, Any] | None,
+    out_dir: Path,
+    cache_maps_dir: Path,
+    skip_tiles: bool,
+) -> dict[str, Any]:
+    chart_meta = json.loads((CHARTS / f"{slug}_meta.json").read_text(encoding="utf-8"))
+    width = int(chart_meta["width"])
+    height = int(chart_meta["height"])
+    label = labels.get(str(mid)) or chart_meta.get("label") or slug
+    reference_region = str(alignment.get("reference_region") or "")
+    frame = _legacy_frame(reference_region)
+    hud_to_chart = _apply_calibration(
+        alignment["hud_to_chart"], frame, calibrations
+    )
+
+    # --- markers -----------------------------------------------------------
+    group_lookup = _group_lookup(mid, map_categories)
+    marker_rows: list[dict[str, Any]] = []
+    for row in markers:
+        if int(row["mid"]) != mid:
+            continue
+        x, y = _chart_pixel(
+            float(row["lng"]), float(row["lat"]), int(chart_meta["zoom"]),
+            list(chart_meta["tile_bounds"]),
+        )
+        type_id = str(row["type"])
+        raw_type = str(row.get("rawType") or type_id)
+        group = group_lookup.get(type_id) or _global_group(type_id)
+        desc = str(row.get("desc") or "").strip()
+        marker_rows.append(
+            {
+                "id": f"{mid}:{row['id']}",
+                "name": str(row.get("name") or type_id),
+                "category": group,
+                "group": group,
+                "type": type_id,
+                "x": round(x, 2),
+                "y": round(y, 2),
+                "description": desc or None,
+                "icon": f"icons/{_icon_name(type_id, raw_type)}.png",
+            }
+        )
+    markers_out = out_dir / "markers" / f"{slug}.json"
+    markers_out.parent.mkdir(parents=True, exist_ok=True)
+    markers_out.write_text(
+        json.dumps(marker_rows, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    meta = {
-        **expected_meta,
-        "resourceVersion": metas[member_ids[0]].get("resourceVersion", ""),
-        "markerCount": len(merged),
-        "validTiles": valid_tiles,
-        "members": offsets,
-        "unified": True,
-    }
-    out_meta.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    elapsed = time.perf_counter() - started
-    print(
-        f"  merged {region_id}: {', '.join(member_ids)} -> "
-        f"{width}x{height}, {valid_tiles} tiles, {len(merged)} markers ({elapsed:.1f}s)"
-    )
-    return {"image": out_png, "markers": out_markers, "meta": meta, "members": offsets}
 
-
-def build_region(
-    entry: dict[str, Any],
-    maps_dir: Path,
-    cache_dir: Path,
-    out_dir: Path,
-    *,
-    refresh: bool = False,
-) -> dict[str, Any]:
-    region_id = entry["id"]
-    member_ids: list[str] = entry["members"]
-    if len(member_ids) > 1:
-        merged = _merge_members(entry, maps_dir, refresh, cache_dir)
-        source: Path = merged["image"]
-        markers_src: Path = merged["markers"]
-        meta: dict[str, Any] = merged["meta"]
-        members = merged["members"]
+    # --- tile pyramid ------------------------------------------------------
+    tile_dir = out_dir / "tiles" / slug
+    if skip_tiles:
+        ratio = max(width, height) / 256.0
+        max_zoom = max(0, math.ceil(math.log2(ratio))) if ratio > 1 else 0
+        tile_count = _approx_tile_count(width, height)
+        elapsed = 0.0
     else:
-        source = maps_dir / f"{member_ids[0]}.png"
-        if not source.is_file():
-            raise SystemExit(f"missing map image: {source}")
-        meta = _load_meta(maps_dir, member_ids[0])
-        markers_src = maps_dir / f"{member_ids[0]}_markers.json"
-        members = [{"region": member_ids[0], "offsetX": 0, "offsetY": 0}]
+        if tile_dir.exists():
+            shutil.rmtree(tile_dir)
+        started = time.perf_counter()
+        pyramid = build_tile_pyramid(
+            CHARTS / f"{slug}.png",
+            tile_dir,
+            tile_size=256,
+            manifest_path=tile_dir / "tiles.json",
+        )
+        max_zoom = pyramid.max_zoom
+        tile_count = pyramid.tile_count
+        elapsed = time.perf_counter() - started
 
-    tile_dir = out_dir / "tiles" / region_id
-    if tile_dir.exists():
-        shutil.rmtree(tile_dir)
-    started = time.perf_counter()
-    pyramid = build_tile_pyramid(
-        source,
-        tile_dir,
-        tile_size=256,
-        manifest_path=tile_dir / "tiles.json",
+    # --- tracker manifest + content mask ----------------------------------
+    mask_name = f"{slug}_mask.png"
+    mask_path = cache_maps_dir / mask_name
+    _write_mask(
+        CHARTS / f"{slug}.png",
+        mask_path,
+        [(float(row["x"]), float(row["y"])) for row in marker_rows],
     )
-    elapsed = time.perf_counter() - started
-
-    marker_count = 0
-    marker_out = out_dir / "markers" / f"{region_id}.json"
-    if markers_src.is_file():
-        marker_out.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(markers_src, marker_out)
-        try:
-            marker_count = len(_read_json(marker_out))
-        except (ValueError, OSError):
-            marker_count = 0
-    elif marker_out.exists():
-        marker_out.unlink()
+    app_meta = {
+        "region": slug,
+        "label": label,
+        "kind": kind,
+        "frame": frame,
+        "width": width,
+        "height": height,
+        "zoom": int(chart_meta["zoom"]),
+        "tile_bounds": chart_meta["tile_bounds"],
+        "hud_to_chart": hud_to_chart,
+        "scene_region": reference_region,
+        "mask": mask_name,
+    }
+    (cache_maps_dir / f"{slug}_meta.json").write_text(
+        json.dumps(app_meta, indent=2),
+        encoding="utf-8",
+    )
 
     print(
-        f"  {region_id:14} {entry['label']:<28} {pyramid.width}x{pyramid.height} "
-        f"z0-{pyramid.max_zoom} {pyramid.tile_count} tiles, {marker_count} markers "
-        f"({elapsed:.1f}s)"
+        f"  {slug:13} {label:<30} {width}x{height} "
+        f"z0-{max_zoom} {tile_count} tiles, {len(marker_rows)} markers "
+        f"({elapsed:.1f}s)",
+        flush=True,
     )
     return {
-        "region": region_id,
-        "label": entry["label"],
-        "group": entry["group"],
-        "kind": entry.get("kind", "overworld"),
-        "frame": int(meta.get("frame", 0)),
-        "width": pyramid.width,
-        "height": pyramid.height,
-        "maxZoom": pyramid.max_zoom,
-        "tileCount": pyramid.tile_count,
+        "region": slug,
+        "label": label,
+        "group": "Atlas",
+        "kind": kind,
+        "frame": app_meta["frame"],
+        "width": width,
+        "height": height,
+        "maxZoom": max_zoom,
         "minZoom": 0,
-        "tilesPath": f"/tiles/{region_id}/{{z}}/{{x}}/{{y}}.png",
-        "markersPath": f"/markers/{region_id}.json" if markers_src.is_file() else None,
-        "markerCount": marker_count,
-        "members": members,
+        "tileCount": tile_count,
+        "tilesPath": f"/tiles/{slug}/{{z}}/{{x}}/{{y}}.png",
+        "markersPath": f"/markers/{slug}.json",
+        "markerCount": len(marker_rows),
+        "members": [{"region": slug, "offsetX": 0, "offsetY": 0}],
+        "hudToChart": hud_to_chart,
     }
 
 
-def write_index(out_dir: Path, entries: list[dict[str, Any]], *, replace: bool) -> None:
-    path = out_dir / "regions.json"
-    if replace:
-        ordered = [entry for entry in entries]
-    else:
-        existing: dict[str, dict[str, Any]] = {}
-        if path.is_file():
-            try:
-                for item in _read_json(path).get("regions", []):
-                    existing[item["region"]] = item
-            except (ValueError, OSError):
-                existing = {}
-        for entry in entries:
-            existing[entry["region"]] = entry
-        catalog_order = {entry["id"]: index for index, entry in enumerate(MAP_CATALOG)}
-        ordered = sorted(
-            existing.values(),
-            key=lambda item: (catalog_order.get(item["region"], len(catalog_order)), item["region"]),
-        )
-    index = {"regions": ordered}
-    path.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"wrote {path.relative_to(ROOT)} ({len(ordered)} maps)")
-
-
-def _prune_merged_sources(out_dir: Path) -> None:
-    """Remove tiles/markers for source regions now folded into a big map."""
-    final_ids = {entry["id"] for entry in MAP_CATALOG}
-    for entry in MAP_CATALOG:
-        for member in entry["members"]:
-            if member in final_ids or member not in MEMBER_ALIASES:
-                continue
-            tile_dir = out_dir / "tiles" / member
-            if tile_dir.exists() and member != entry["id"]:
-                shutil.rmtree(tile_dir, ignore_errors=True)
-            marker_file = out_dir / "markers" / f"{member}.json"
-            if marker_file.exists() and member != entry["id"]:
-                marker_file.unlink()
+def _prune(out_dir: Path, cache_maps_dir: Path, keep: set[str]) -> None:
+    tiles_root = out_dir / "tiles"
+    if tiles_root.is_dir():
+        for entry in tiles_root.iterdir():
+            if entry.is_dir() and entry.name not in keep:
+                shutil.rmtree(entry, ignore_errors=True)
+    markers_root = out_dir / "markers"
+    if markers_root.is_dir():
+        for entry in markers_root.glob("*.json"):
+            if entry.stem not in keep:
+                entry.unlink()
+    if cache_maps_dir.is_dir():
+        for entry in cache_maps_dir.iterdir():
+            stale_meta = (
+                entry.name.endswith("_meta.json")
+                and entry.stem.replace("_meta", "") not in keep
+            )
+            stale_mask = (
+                entry.name.endswith("_mask.png")
+                and entry.name[: -len("_mask.png")] not in keep
+            )
+            if stale_meta or stale_mask:
+                entry.unlink()
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--maps-dir", type=Path, default=ROOT / "assets" / "maps")
-    parser.add_argument("--cache-dir", type=Path, default=ROOT / "assets" / "kuro_cache")
     parser.add_argument("--out", type=Path, default=ROOT / "web" / "public")
     parser.add_argument(
         "--regions",
         default="",
-        help="Comma-separated map ids from the catalog (source names like jinzhou map to their group)",
+        help="Comma-separated chart slugs to build (default with --all)",
     )
-    parser.add_argument("--all", action="store_true", help="Build every final map in the catalog")
+    parser.add_argument("--all", action="store_true", help="Build every chart")
     parser.add_argument(
-        "--all-overworld",
+        "--skip-tiles",
         action="store_true",
-        help="Deprecated alias for --all (now includes layered maps too)",
-    )
-    parser.add_argument(
-        "--refresh",
-        action="store_true",
-        help="Rebuild combined Huanglong/Rinascita canvases from cached tiles",
+        help="Refresh markers, catalog and tracker metas without rebuilding tiles",
     )
     args = parser.parse_args(argv)
 
+    alignments = json.loads(ALIGNMENTS.read_text(encoding="utf-8"))
+    payload = json.loads(MARKERS_SOURCE.read_text(encoding="utf-8"))
+    markers = payload["markers"]
+    labels = json.loads(REGION_NAMES.read_text(encoding="utf-8"))
+    map_categories = json.loads(MAP_CATEGORIES.read_text(encoding="utf-8"))
+    calibrations: dict[str, Any] | None = None
+    if CALIBRATIONS.is_file():
+        try:
+            calibrations = json.loads(CALIBRATIONS.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            calibrations = None
+
     out_dir: Path = args.out
     out_dir.mkdir(parents=True, exist_ok=True)
-    build_all = args.all or args.all_overworld
+    cache_maps_dir = CACHE / "maps"
+    cache_maps_dir.mkdir(parents=True, exist_ok=True)
 
-    if build_all:
-        entries = list(MAP_CATALOG)
+    catalog_by_slug = {
+        slug: (slug, mid, kind) for slug, mid, kind in CATALOG
+    }
+    if args.all:
+        requested = [slug for slug, _mid, _kind in CATALOG]
     else:
         requested = [part.strip() for part in args.regions.split(",") if part.strip()]
         if not requested:
             raise SystemExit(
-                "no maps: pass --all or --regions huanglong,lahai "
-                f"(available: {', '.join(CATALOG_BY_ID)})"
+                "no maps: pass --all or --regions main,lahai "
+                f"(available: {', '.join(catalog_by_slug)})"
             )
-        entries = []
-        seen: set[str] = set()
-        for name in requested:
-            catalog_id = MEMBER_ALIASES.get(name, name)
-            if catalog_id not in CATALOG_BY_ID:
-                raise SystemExit(
-                    f"unknown map '{name}'. Available: {', '.join(CATALOG_BY_ID)}"
-                )
-            if catalog_id in seen:
-                continue
-            seen.add(catalog_id)
-            entries.append(CATALOG_BY_ID[catalog_id])
+        unknown = [slug for slug in requested if slug not in catalog_by_slug]
+        if unknown:
+            raise SystemExit(
+                f"unknown map(s) {', '.join(unknown)}. "
+                f"Available: {', '.join(catalog_by_slug)}"
+            )
 
-    built: list[dict[str, Any]] = []
-    for entry in entries:
-        print(f"building {entry['id']}…")
-        built.append(
-            build_region(
-                entry,
-                args.maps_dir,
-                args.cache_dir,
-                out_dir,
-                refresh=args.refresh,
-            )
+    built: dict[str, dict[str, Any]] = {}
+    for slug in requested:
+        _slug, mid, kind = catalog_by_slug[slug]
+        alignment = alignments.get(slug)
+        if not alignment:
+            raise SystemExit(f"missing alignment for chart '{slug}'")
+        built[slug] = build_chart(
+            slug,
+            mid,
+            kind,
+            alignment=alignment,
+            markers=markers,
+            labels=labels,
+            map_categories=map_categories,
+            calibrations=calibrations,
+            out_dir=out_dir,
+            cache_maps_dir=cache_maps_dir,
+            skip_tiles=args.skip_tiles,
         )
 
-    write_index(out_dir, built, replace=build_all)
-    if build_all:
-        _prune_merged_sources(out_dir)
+    index_path = out_dir / "regions.json"
+    if args.all:
+        ordered = [built[slug] for slug, _mid, _kind in CATALOG]
+        _prune(
+            out_dir,
+            cache_maps_dir,
+            {slug for slug, _mid, _kind in CATALOG},
+        )
+    else:
+        existing: dict[str, dict[str, Any]] = {}
+        if index_path.is_file():
+            try:
+                for item in json.loads(index_path.read_text(encoding="utf-8")).get(
+                    "regions", []
+                ):
+                    existing[item["region"]] = item
+            except (ValueError, OSError):
+                existing = {}
+        existing.update(built)
+        order = {slug: i for i, (slug, _m, _k) in enumerate(CATALOG)}
+        ordered = sorted(
+            existing.values(),
+            key=lambda item: (order.get(item["region"], len(order)), item["region"]),
+        )
+    index_path.write_text(
+        json.dumps({"regions": ordered}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    print(f"wrote {index_path.relative_to(ROOT)} ({len(ordered)} maps)")
     return 0
 
 

@@ -7,12 +7,34 @@ import type { MapMarker, TrackState } from "../lib/types";
 const MAX_VISIBLE_MARKERS = 700;
 const CATEGORY_PRIORITY: Record<string, number> = {
   Waypoint: 0,
+  Featured: 0,
   Chest: 1,
+  Battle: 1,
   Echo: 2,
+  "Ascension Material": 2,
   Puzzle: 3,
+  Mineral: 3,
   Quest: 4,
+  Monster: 4,
   Resource: 5,
+  Others: 5,
   Other: 6,
+};
+
+function isOverviewMarker(marker: MapMarker): boolean {
+  if (marker.category === "Waypoint") return true;
+  return (
+    marker.type === "z1" ||
+    marker.type === "z2" ||
+    marker.type === "z3"
+  );
+}
+
+const TYPE_PRIORITY: Record<string, number> = {
+  z1: 0,
+  z2: 1,
+  z3: 2,
+  z7: 3,
 };
 
 class SpriteCircleMarker extends L.CircleMarker {
@@ -30,8 +52,10 @@ class SpriteCircleMarker extends L.CircleMarker {
     const point = (this as unknown as { _point?: L.Point })._point;
     const ctx = renderer?._ctx;
     if (ctx && point && this.sprite && this.sprite.complete && this.sprite.naturalWidth > 0) {
+      // appsample pins anchor bottom-centre (iconSize 28x28, anchor [14,28]);
+      // draw the sprite so its tip sits on the map coordinate.
       const half = this.spriteSize / 2;
-      ctx.drawImage(this.sprite, point.x - half, point.y - half, this.spriteSize, this.spriteSize);
+      ctx.drawImage(this.sprite, point.x - half, point.y - this.spriteSize, this.spriteSize, this.spriteSize);
       return;
     }
     const proto = L.CircleMarker.prototype as unknown as { _updatePath?: () => void };
@@ -153,14 +177,14 @@ export function MapCanvas({
     });
     const compact = compactMarkersRef.current;
     if (selectedRef.current === id) {
-      marker.setRadius(14);
-      marker.setSprite(sprites.selected, 28);
+      marker.setRadius(16);
+      marker.setSprite(sprites.selected, 34);
     } else if (collectedRef.current.has(id)) {
       marker.setRadius(compact ? 6 : 9);
       marker.setSprite(sprites.collected, compact ? 12 : 18);
     } else {
-      marker.setRadius(compact ? 8 : 12);
-      marker.setSprite(sprites.normal, compact ? 16 : 24);
+      marker.setRadius(compact ? 8 : 13);
+      marker.setSprite(sprites.normal, compact ? 18 : 28);
     }
   }, []);
 
@@ -446,7 +470,7 @@ export function MapCanvas({
     const candidates: MapMarker[] = [];
     for (const item of markersRef.current) {
       const isSelected = selectedRef.current === item.id;
-      if (waypointsOnly && item.category !== "Waypoint" && !isSelected) continue;
+      if (waypointsOnly && !isOverviewMarker(item) && !isSelected) continue;
       const ll = toLatLng(item.x, item.y);
       if (isSelected || viewBounds.contains(ll)) {
         candidates.push(item);
@@ -457,7 +481,14 @@ export function MapCanvas({
       candidates.sort((a, b) => {
         if (a.id === selectedRef.current) return -1;
         if (b.id === selectedRef.current) return 1;
-        return (CATEGORY_PRIORITY[a.category] ?? 9) - (CATEGORY_PRIORITY[b.category] ?? 9);
+        const category =
+          (CATEGORY_PRIORITY[a.category] ?? 9) -
+          (CATEGORY_PRIORITY[b.category] ?? 9);
+        if (category !== 0) return category;
+        const typeA = TYPE_PRIORITY[a.type ?? ""] ?? 5;
+        const typeB = TYPE_PRIORITY[b.type ?? ""] ?? 5;
+        if (typeA !== typeB) return typeA - typeB;
+        return (a.type ?? "").localeCompare(b.type ?? "");
       });
       candidates.length = MAX_VISIBLE_MARKERS;
     }

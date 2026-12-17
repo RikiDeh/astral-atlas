@@ -11,6 +11,7 @@ export interface CategoryInfo {
 interface MarkerPanelProps {
   markers: MapMarker[];
   totalCount: number;
+  foundCount: number;
   categories: CategoryInfo[];
   hiddenCategories: Set<string>;
   onToggleCategory: (name: string) => void;
@@ -48,6 +49,7 @@ function CloseGlyph() {
 export function MarkerPanel({
   markers,
   totalCount,
+  foundCount,
   categories,
   hiddenCategories,
   onToggleCategory,
@@ -65,7 +67,8 @@ export function MarkerPanel({
   sourceLabel,
 }: MarkerPanelProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
-  const progress = totalCount === 0 ? 0 : (collected.size / totalCount) * 100;
+  const progress =
+    totalCount === 0 ? 0 : Math.min(100, (foundCount / totalCount) * 100);
 
   // The imported regions ship thousands of marks; rendering them all at once
   // freezes the browser. Window the list and grow it on demand.
@@ -99,9 +102,9 @@ export function MarkerPanel({
           <p className="micro-label">Wayfinder Index</p>
           <h2 className="index__title">Chart &amp; Cache</h2>
         </div>
-        <div className="index__progress" aria-label={`${collected.size} of ${totalCount} marked as found`}>
+        <div className="index__progress" aria-label={`${foundCount} of ${totalCount} marked as found`}>
           <span className="index__progress-value">
-            {String(collected.size).padStart(2, "0")}
+            {String(foundCount).padStart(2, "0")}
             <span> / {String(totalCount).padStart(2, "0")}</span>
           </span>
           <span className="index__progress-track">

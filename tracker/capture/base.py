@@ -30,6 +30,10 @@ class CaptureFrame:
     image: np.ndarray
     timestamp: float
     region: Region | None = None
+    # Monotonic source frame counter when the backend exposes one (portal).
+    # It keeps advancing while the source is alive even when the pixels are
+    # identical, so a frozen value means the captured surface stopped.
+    sequence: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.image, np.ndarray):

@@ -25,7 +25,10 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+
+import numpy as np
 
 OVERWORLD_FRAME = 8
 VIRTUAL_MAP_SIZE = 850.0
@@ -59,19 +62,53 @@ class RegionMeta:
     max_y: int
     width: int
     height: int
+    # Optional affine HUD (world X/Y) -> chart pixel transform.  appsample
+    # charts use this instead of the legacy 850-unit tile grid.  The mask is a
+    # small greyscale PNG covering the drawn part of the chart so coordinates
+    # in the black margin outside the map art do not match.
+    hud_to_chart: tuple[tuple[float, float], tuple[float, float]] | None = None
+    hud_to_chart_t: tuple[float, float] | None = None
+    mask_path: str | None = None
+    scene_region: str | None = None
 
     @classmethod
     def from_file(cls, path: Path) -> RegionMeta:
         data = json.loads(path.read_text(encoding="utf-8"))
+        affine = data.get("hud_to_chart")
+        hud_to_chart = None
+        hud_to_chart_t = None
+        if isinstance(affine, dict):
+            matrix = affine.get("A")
+            offset = affine.get("t")
+            if (
+                isinstance(matrix, list)
+                and len(matrix) == 2
+                and all(isinstance(row, list) and len(row) == 2 for row in matrix)
+                and isinstance(offset, list)
+                and len(offset) == 2
+            ):
+                hud_to_chart = (
+                    (float(matrix[0][0]), float(matrix[0][1])),
+                    (float(matrix[1][0]), float(matrix[1][1])),
+                )
+                hud_to_chart_t = (float(offset[0]), float(offset[1]))
+        mask = data.get("mask")
+        mask_path = None
+        if isinstance(mask, str) and mask:
+            mask_path = str((path.parent / mask).resolve())
         return cls(
             region=str(data["region"]),
             frame=int(data.get("frame", 0)),
-            min_x=int(data["minX"]),
-            max_x=int(data["maxX"]),
-            min_y=int(data["minY"]),
-            max_y=int(data["maxY"]),
+            min_x=int(data.get("minX", 0)),
+            max_x=int(data.get("maxX", 0)),
+            min_y=int(data.get("minY", 0)),
+            max_y=int(data.get("maxY", 0)),
             width=int(data["width"]),
             height=int(data["height"]),
+            hud_to_chart=hud_to_chart,
+            hud_to_chart_t=hud_to_chart_t,
+            mask_path=mask_path,
+            scene_region=str(data["scene_region"]) if data.get("scene_region") else None,
         )
 
 
@@ -157,11 +194,37 @@ def game_to_pixel(
 
 
 def _project(coord: WorldCoordinate, meta: RegionMeta) -> tuple[float, float]:
+    if meta.hud_to_chart is not None and meta.hud_to_chart_t is not None:
+        matrix = meta.hud_to_chart
+        offset = meta.hud_to_chart_t
+        px = matrix[0][0] * coord.x + matrix[0][1] * coord.y + offset[0]
+        py = matrix[1][0] * coord.x + matrix[1][1] * coord.y + offset[1]
+        return px, py
     return game_to_pixel(coord.x, coord.y, meta.min_x, meta.max_y)
 
 
+@lru_cache(maxsize=32)
+def _load_mask(path: str) -> np.ndarray | None:
+    import cv2
+
+    image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    if image is None or image.size == 0:
+        return None
+    return image > 127
+
+
 def _contains(meta: RegionMeta, px: float, py: float) -> bool:
-    return 0.0 <= px <= meta.width and 0.0 <= py <= meta.height
+    if not (0.0 <= px <= meta.width and 0.0 <= py <= meta.height):
+        return False
+    if meta.mask_path:
+        mask = _load_mask(meta.mask_path)
+        if mask is not None:
+            height, width = mask.shape[:2]
+            if width > 0 and height > 0:
+                ix = min(width - 1, max(0, int(px / meta.width * width)))
+                iy = min(height - 1, max(0, int(py / meta.height * height)))
+                return bool(mask[iy, ix])
+    return True
 
 
 def resolve_overworld_fix(

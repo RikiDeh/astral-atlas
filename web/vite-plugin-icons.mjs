@@ -3,7 +3,8 @@
 // The icons are per-type PNGs in assets/marker_icons/ (see
 // tracker/marker_catalog.py). They are game assets, so they stay out of the
 // repository; the dev and preview servers expose them at /icons/<type>.png
-// and the production build falls back to the drawn category sprites.
+// and a production build copies them into dist/icons/ when present, with the
+// drawn category sprites as the fallback when they are missing.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,13 +51,30 @@ function serveIcons(req, res, next) {
 }
 
 export default function markerIconsPlugin() {
+  let isBuild = false;
+  let outDir = path.resolve(WEB_ROOT, "dist");
   return {
     name: "wuwa-marker-icons",
+    configResolved(config) {
+      isBuild = config.command === "build";
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
     configureServer(server) {
       server.middlewares.use(serveIcons);
     },
     configurePreviewServer(server) {
       server.middlewares.use(serveIcons);
+    },
+    closeBundle() {
+      // Static deployments do not run the dev/preview middleware, so ship the
+      // downloaded icons next to the bundle when the local assets exist.
+      if (!isBuild || !fs.existsSync(ICONS_DIR)) return;
+      const target = path.join(outDir, "icons");
+      fs.mkdirSync(target, { recursive: true });
+      for (const entry of fs.readdirSync(ICONS_DIR)) {
+        if (!entry.toLowerCase().endsWith(".png")) continue;
+        fs.copyFileSync(path.join(ICONS_DIR, entry), path.join(target, entry));
+      }
     },
   };
 }

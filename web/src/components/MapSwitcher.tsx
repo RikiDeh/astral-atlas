@@ -55,10 +55,20 @@ export function MapSwitcher({
   onRegion,
 }: MapSwitcherProps) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const current =
     regions.find((region) => region.region === activeRegion) ?? null;
-  const groups = groupRegions(regions);
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? regions.filter(
+        (region) =>
+          region.label.toLowerCase().includes(needle) ||
+          region.region.toLowerCase().includes(needle),
+      )
+    : regions;
+  const groups = groupRegions(filtered);
+  const showGroupLabels = groups.length > 1;
 
   useEffect(() => {
     if (!open) return;
@@ -91,8 +101,14 @@ export function MapSwitcher({
         <MapGlyph />
         <span className="map-switcher__text">
           <span className="map-switcher__kicker">
-            {current && current.group !== current.label
-              ? current.group
+            {current
+              ? current.group &&
+                current.group !== "Atlas" &&
+                current.group !== current.label
+                ? current.group
+                : current.kind === "subworld"
+                  ? "Layered chart"
+                  : "Surface chart"
               : "Chart"}
           </span>
           <span className="map-switcher__label">
@@ -117,9 +133,22 @@ export function MapSwitcher({
           id="map-switcher-menu"
           aria-label="Choose a map"
         >
+          <input
+            className="map-switcher__search"
+            type="search"
+            value={query}
+            placeholder="Search maps…"
+            aria-label="Search maps"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {groups.length === 0 ? (
+            <p className="map-switcher__empty">No matching map</p>
+          ) : null}
           {groups.map((group) => (
             <div className="map-switcher__group" key={group.name}>
-              <p className="map-switcher__group-label">{group.name}</p>
+              {showGroupLabels ? (
+                <p className="map-switcher__group-label">{group.name}</p>
+              ) : null}
               {group.items.map((item) => {
                 const active = item.region === activeRegion;
                 return (
@@ -133,6 +162,7 @@ export function MapSwitcher({
                     onClick={() => {
                       onRegion(item.region);
                       setOpen(false);
+                      setQuery("");
                     }}
                   >
                     <span

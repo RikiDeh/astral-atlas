@@ -97,17 +97,17 @@ tetap jalan saat pindah workspace.
 - `--fps 2` sudah cukup dan ramah PC lemah; gerak dot di UI tetap halus.
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
-- Peta besar sudah menyatu: **Huanglong** (Jinzhou + Mengzhou) dan **Rinascita**
-  (Ragunna + Septimont) masing-masing satu kanvas; peta layered seperti **Lahai
-  Roi** tetap terpisah dan tersusun rapi di pemilih peta berdasarkan wilayah.
 - Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs
-  Frostlands Surface). Selain mengirim semua kandidat (`matches`), tracker
-  membaca **minimap HUD** untuk mengenali scene yang sedang aktif; setelah
-  yakin, peta di UI berpindah otomatis dan hanya satu dot yang tampil.
-  `--no-scene` mematikan deteksi ini, `--frame 906` memaksa scene Lahai.
-- Saat koordinat cocok ke beberapa layered map, panel Signal menampilkan baris
-  **Layer** berisi nama scene yang terdeteksi (mis. *Lahai Roi*), jadi terlihat
-  kapan peta berpindah sendiri.
+  Frostlands Surface). Tracker mengirim semua kandidat (`matches`) dan UI hanya
+  berpindah peta otomatis bila koordinat cocok ke **satu** region; bila beberapa
+  layered map berbagi koordinat, peta pilihanmu yang dipertahankan.
+  Detektor palet minimap (`--scene`) bersifat opsional dan mati secara default;
+  `--frame 906` memaksa scene Lahai.
+- Peta mengikuti daftar appsample (Huanglong, Tethys' Deep, Rinascita, ...,
+  Simulacrum Nexus) dengan marker dan ikon appsample.
+- Proyeksi HUD memakai affine per peta; untuk scene yang punya data kalibrasi
+  IMAO (`scene-calibrations.json`: Tethys, Dimmr, Lahai, Vault, Simulacrum),
+  skala hasil kalibrasi in-game dipakai menggantikan konstanta `1024/850`.
 - Tombol peta: **Fit map** dan **Center me** (plus zoom), pemilih peta
   berkelompok, panel marker memakai istilah *found* yang konsisten, dan dot
   pemain didesain ulang (bead + reticle + pulse).

@@ -391,6 +391,29 @@ time {
   background: rgba(201, 164, 92, 0.26);
 }
 
+.map-switcher__search {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(6, 18, 19, 0.72);
+  color: var(--bone);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.map-switcher__search:focus {
+  border-color: rgba(201, 164, 92, 0.55);
+}
+
+.map-switcher__empty {
+  margin: 8px 9px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .map-switcher__group + .map-switcher__group {
   margin-top: 6px;
   padding-top: 6px;
@@ -612,7 +635,7 @@ time {
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: #05100f;
+  background: #000;
   font-family: var(--sans);
 }
 
@@ -621,7 +644,7 @@ time {
 }
 
 .leaflet-container {
-  background: #042634;
+  background: #000;
 }
 
 .leaflet-control-container {

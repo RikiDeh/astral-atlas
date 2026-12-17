@@ -87,6 +87,12 @@ export interface RegionMember {
   offsetY: number;
 }
 
+/** Affine HUD world (x, y) -> chart pixel transform, ``A * hud + t``. */
+export interface HudToChart {
+  A: [[number, number], [number, number]];
+  t: [number, number];
+}
+
 /** A map available for display, listed in /regions.json. */
 export interface MapRegion {
   region: string;
@@ -103,6 +109,7 @@ export interface MapRegion {
   markersPath: string | null;
   markerCount?: number;
   members: RegionMember[];
+  hudToChart?: HudToChart;
 }
 
 /** Local dev-server control API state for the Python tracker process. */

@@ -94,21 +94,46 @@ function buildFallbackSet(category: string, onLoad: () => void): SpriteSet {
 
 const iconCache = new Map<string, HTMLImageElement>();
 const fallbackCache = new Map<string, SpriteSet>();
+const failedIcons = new Set<string>();
+const watchedIcons = new Set<string>();
 
-function loadIcon(src: string): HTMLImageElement {
+/**
+ * Return the cached Kuro icon when it is ready, ``null`` while it loads or
+ * when it cannot be fetched (so callers keep the category fallback).
+ */
+function loadIcon(src: string, onLoad: () => void): HTMLImageElement | null {
+  if (failedIcons.has(src)) return null;
   let image = iconCache.get(src);
   if (!image) {
     image = new Image();
     image.src = src;
     iconCache.set(src, image);
   }
-  return image;
+  if (image.complete) {
+    if (image.naturalWidth > 0) return image;
+    // A 404 / broken image reports complete with naturalWidth 0. Remember it
+    // so every marker of this type uses its drawn category sprite instead of
+    // rendering nothing.
+    failedIcons.add(src);
+    return null;
+  }
+  if (!watchedIcons.has(src)) {
+    watchedIcons.add(src);
+    const settle = () => {
+      if (image.naturalWidth === 0) failedIcons.add(src);
+      onLoad();
+    };
+    image.addEventListener("load", settle, { once: true });
+    image.addEventListener("error", settle, { once: true });
+  }
+  return null;
 }
 
 /**
  * Sprite set for one marker. ``type``/``icon`` come from the marker payload;
  * when the original icon is available it is used for the normal and selected
- * states while found marks stay dimmed.
+ * states while found marks stay dimmed. Missing or still-loading icons fall
+ * back to the drawn category sprite.
  */
 export function getMarkerSprites(
   marker: { type?: string; icon?: string; category: string },
@@ -122,9 +147,8 @@ export function getMarkerSprites(
   }
   if (!marker.icon) return fallback;
 
-  const src = `/${marker.icon}`;
-  const icon = loadIcon(src);
-  if (!icon.complete) icon.addEventListener("load", onLoad, { once: true });
+  const icon = loadIcon(`/${marker.icon}`, onLoad);
+  if (icon === null) return fallback;
   return {
     normal: icon,
     collected: fallback.collected,

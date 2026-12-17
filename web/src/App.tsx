@@ -26,6 +26,35 @@ import type {
 const WS_STORAGE_KEY = "wuwa.wsUrl";
 const MAP_STORAGE_KEY = "wuwa.activeMap";
 
+/** Old Kuro region ids that map onto the appsample chart catalog. */
+const LEGACY_MAP_ALIASES: Record<string, string> = {
+  huanglong: "main",
+  jinzhou: "main",
+  blackshores: "main",
+  overworld: "main",
+  laguna: "rinascita",
+  lowervault: "vault",
+  qiqiu: "septimont",
+  roysurface: "roya",
+  darkplain: "dimmr",
+  mengshutianluo: "simulacrum",
+  timeriftruins: "tethys",
+};
+
+/** Project the raw HUD coordinate through a chart's HUD -> pixel affine. */
+function projectHud(
+  region: MapRegion,
+  world: { x: number; y: number } | null | undefined,
+): { x: number; y: number } | null {
+  if (!world || !region.hudToChart) return null;
+  const { A, t } = region.hudToChart;
+  const x = A[0][0] * world.x + A[0][1] * world.y + t[0];
+  const y = A[1][0] * world.x + A[1][1] * world.y + t[1];
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (x < 0 || y < 0 || x > region.width || y > region.height) return null;
+  return { x, y };
+}
+
 /** Place a tracker payload on a display map using its member-region offsets. */
 function matchOnMap(
   region: MapRegion,
@@ -40,6 +69,7 @@ function matchOnMap(
     }
     // Backward compatibility with a tracker that does not publish matches yet.
     if (
+      matches.length === 0 &&
       payload.region === member.region &&
       payload.x !== null &&
       payload.y !== null
@@ -50,6 +80,9 @@ function matchOnMap(
       };
     }
   }
+  // Older tracker payloads without chart matches still carry the raw HUD
+  // coordinate; place it with the chart's published affine.
+  if (matches.length === 0) return projectHud(region, payload.world);
   return null;
 }
 
@@ -170,6 +203,11 @@ export default function App() {
             break;
           }
           // Old links / saved ids like "jinzhou" resolve to their big map.
+          const legacy = LEGACY_MAP_ALIASES[candidate];
+          if (legacy && byId.has(legacy)) {
+            initial = legacy;
+            break;
+          }
           const alias = byMember.get(candidate);
           if (alias) {
             initial = alias;
@@ -177,7 +215,7 @@ export default function App() {
           }
         }
         setActiveRegionId(
-          initial ?? byId.get("huanglong")?.region ?? result.regions[0].region,
+          initial ?? byId.get("main")?.region ?? result.regions[0].region,
         );
         return;
       }
@@ -262,8 +300,23 @@ export default function App() {
       const name = marker.group ?? marker.category;
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
+    const order = [
+      "Featured",
+      "Battle",
+      "Ascension Material",
+      "Mineral",
+      "Monster",
+      "Others",
+    ];
+    const rank = (name: string) => {
+      const index = order.indexOf(name);
+      return index === -1 ? order.length : index;
+    };
     return [...counts.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
+      .sort(([left], [right]) => {
+        const diff = rank(left) - rank(right);
+        return diff !== 0 ? diff : left.localeCompare(right);
+      })
       .map(([name, count]) => ({ name, count, color: categoryColor(name) }));
   }, [markers]);
 
@@ -284,6 +337,16 @@ export default function App() {
     return searchedMarkers.filter((marker) => !collected.has(marker.id));
   }, [searchedMarkers, hideCollected, collected]);
 
+  // ``collected`` spans every chart in localStorage; progress belongs to the
+  // active chart only.
+  const foundCount = useMemo(() => {
+    let found = 0;
+    for (const marker of markers) {
+      if (collected.has(marker.id)) found += 1;
+    }
+    return found;
+  }, [markers, collected]);
+
   const state: TrackState =
     status === "open" ? payload?.state ?? "SEARCHING" : "DISCONNECTED";
   const confidence = payload?.confidence ?? 0;
@@ -301,35 +364,13 @@ export default function App() {
     return lookup;
   }, [regions]);
 
-  // The minimap detector names the layered scene when a coordinate matches
-  // more than one region (Lahai Roi sits on top of Frostlands Surface and the
-  // two share the same world coordinates). A stable scene owns the chart, so
-  // the dot never bounces between layers.
-  const lastSceneRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!follow || payload === null) {
-      lastSceneRef.current = null;
-      return;
-    }
-    const scene = payload.scene?.region ?? null;
-    if (scene === null || lastSceneRef.current === scene) return;
-    lastSceneRef.current = scene;
-    const target = mapForSource.get(scene);
-    if (target && target !== activeRegionId) setActiveRegionId(target);
-  }, [follow, payload, mapForSource, activeRegionId]);
-
-  // The graph-aware auto-switch: only move when the current chart has no
-  // matching region at all. With overlapping layered maps (many regions share
-  // one coordinate space) the current chart almost always has a match, so a
-  // fresh coordinate never overrides the player's choice or the scene lock.
+  // Coordinates alone pick the chart: switch only when exactly one region
+  // claims the coordinate and the current chart has no match. Layered maps
+  // that share coordinates (Lahai Roi over Frostlands Surface) keep whatever
+  // chart the player picked instead of guessing.
   const lastMatchKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!follow || payload === null) {
-      lastMatchKeyRef.current = null;
-      return;
-    }
-    if (payload.scene?.region) {
-      // The detected scene wins; re-evaluate this heuristic once it clears.
       lastMatchKeyRef.current = null;
       return;
     }
@@ -344,9 +385,7 @@ export default function App() {
     if (lastMatchKeyRef.current === key) return;
     lastMatchKeyRef.current = key;
     if (sourceRegions.length > 1) {
-      // Several layered maps claim this coordinate and the minimap detector is
-      // not confident yet. Guessing would yank the chart (and overwrite the
-      // saved choice) every few seconds, so keep what the player picked.
+      // Several layered maps claim this coordinate: keep what the player picked.
       return;
     }
     const current = activeRegionId
@@ -514,6 +553,7 @@ export default function App() {
           <MarkerPanel
             markers={visibleMarkers}
             totalCount={markers.length}
+            foundCount={foundCount}
             categories={categories}
             hiddenCategories={hiddenCategories}
             onToggleCategory={toggleCategory}
