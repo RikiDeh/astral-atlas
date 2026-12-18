@@ -62,20 +62,85 @@ def crop_bgr(
     return b"".join(rows), crop_width, crop_height
 
 
-#: Default capture rate for the portal helper. The tracker only polls 1-2 Hz,
-#: so converting/copying every source frame (60-144 Hz) would burn CPU and RAM
+#: HUD coordinate band in a 1920x1080 reference frame: the readout lives in the
+#: bottom-left corner. Both the helper (pipeline crop) and the tracker (band
+#: origin) derive it from this one geometry so they always agree.
+BAND_Y = (1030, 1080)
+BAND_X1 = 440
+REFERENCE_SIZE = (1920, 1080)
+
+
+def hud_band(frame_size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """``(x, y, width, height)`` of the HUD coordinate band for ``frame_size``."""
+    width, height = (int(value) for value in frame_size)
+    sy = height / REFERENCE_SIZE[1]
+    sx = width / REFERENCE_SIZE[0]
+    return (
+        0,
+        int(BAND_Y[0] * sy),
+        max(1, int(BAND_X1 * sx)),
+        max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
+    )
+
+
+#: Default capture rate for the portal helper. The tracker polls at ~2 Hz, so
+#: converting/copying every source frame (60-144 Hz) would burn CPU and RAM
 #: bandwidth for nothing. ``videorate drop-only=true`` drops extra frames
-#: *before* videoconvert, keeping the busy work proportional to this rate.
-DEFAULT_CAPTURE_FPS = 5
+#: *before* videocrop/videoconvert, keeping the busy work proportional to this
+#: rate.
+DEFAULT_CAPTURE_FPS = 2
 
 
-def pipeline_description(node_id: int, fd: int, fps: int = DEFAULT_CAPTURE_FPS) -> str:
-    """GStreamer pipeline for the portal helper, capped at ``fps`` frames/s."""
+def crop_filter(
+    frame_size: tuple[int, int], crop: tuple[int, int, int, int] | None
+) -> str:
+    """``videocrop`` caps fragment for ``crop`` = ``(x, y, w, h)``.
+
+    Cropping inside GStreamer means the helper never copies the full window
+    frame: only the HUD band (a few dozen KB) crosses the pipe to the tracker.
+    """
+    if crop is None:
+        return ""
+    x, y, width, height = (int(value) for value in crop)
+    frame_width, frame_height = (int(value) for value in frame_size)
+    if (
+        x < 0
+        or y < 0
+        or width <= 0
+        or height <= 0
+        or x + width > frame_width
+        or y + height > frame_height
+    ):
+        raise ValueError(f"crop {crop} is outside {frame_width}x{frame_height}")
+    right = frame_width - (x + width)
+    bottom = frame_height - (y + height)
+    return f"! videocrop left={x} top={y} right={right} bottom={bottom} "
+
+
+def pipeline_description(
+    node_id: int,
+    fd: int,
+    fps: int = DEFAULT_CAPTURE_FPS,
+    *,
+    frame_size: tuple[int, int] | None = None,
+    crop: tuple[int, int, int, int] | None = None,
+) -> str:
+    """GStreamer pipeline for the portal helper, capped at ``fps`` frames/s.
+
+    ``frame_size`` + ``crop`` add a ``videocrop`` right after the rate cap so
+    the colour conversion and the pipe only ever carry the HUD band.
+    """
     if fps <= 0:
         raise ValueError(f"fps must be positive, got {fps}")
+    crop_stage = ""
+    if crop is not None:
+        if frame_size is None:
+            raise ValueError("crop needs the frame_size")
+        crop_stage = crop_filter(frame_size, crop)
     return (
         f"pipewiresrc fd={fd} path={node_id} do-timestamp=true "
         f"! videorate drop-only=true ! video/x-raw,framerate={int(fps)}/1 "
+        f"{crop_stage}"
         "! videoconvert ! video/x-raw,format=BGR "
-        "! appsink name=sink max-buffers=2 drop=true sync=false"
+        "! appsink name=sink max-buffers=1 drop=true sync=false"
     )

@@ -52,6 +52,7 @@ from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
 from tracker.geometry import Region  # noqa: E402
 from tracker.ocr import CoordinateReader  # noqa: E402
 from tracker.server import ServerError, TrackerServer  # noqa: E402
+from tracker.visibility import game_visible  # noqa: E402
 
 # Band geometry in a 1920x1080 frame. The coordinate readout lives in the
 # bottom-left corner; the date/time follows it. Both are scaled with the window.
@@ -136,18 +137,19 @@ def band_region_for(size: tuple[int, int]) -> Region:
 
 
 def resolve_backend_name(name: str) -> str:
-    """Pick the capture backend name; ``auto`` prefers window capture.
+    """Pick the capture backend name.
 
-    ``portal`` grabs the game *window*, so tracking keeps working while the
-    player switches workspaces. Where the portal is unavailable (Windows, X11)
-    the platform default from the capture registry takes over.
+    ``auto`` uses the platform default (``grim`` on wlroots Wayland, ``mss``
+    on X11/Windows, ``bettercam`` on Windows): it only grabs on demand, which
+    keeps the compositor idle. ``portal`` grabs the game *window* and keeps
+    tracking while the player switches workspaces, but on Hyprland an open
+    screencast session makes the compositor copy the full window on the CPU
+    (~65-83% of a core measured at 2560x1440), so it is opt-in only.
     """
     if name != "auto":
         return name
-    from tracker.capture import available_backends, detect_backend_name
+    from tracker.capture import detect_backend_name
 
-    if available_backends().get("portal"):
-        return "portal"
     return detect_backend_name()
 
 
@@ -277,6 +279,17 @@ async def run(args: argparse.Namespace) -> int:
         size = (win.width, win.height)
         band_region = band_region_for(size)
         band_origin = (0, band_region.y)
+        # A backend that crops upstream (portal) reports its own band geometry;
+        # the OCR origin must match what the frames actually contain.
+        reported_band = getattr(backend, "band", None)
+        if reported_band is not None:
+            band_region = Region(
+                x=reported_band[0],
+                y=reported_band[1],
+                width=reported_band[2],
+                height=reported_band[3],
+            )
+            band_origin = (band_region.x, band_region.y)
 
     reader, reader_label = build_reader(args, size)
     reader_box = getattr(reader, "_box", None)
@@ -320,10 +333,24 @@ async def run(args: argparse.Namespace) -> int:
             timestamp = time.time()
 
             def grab_band():
-                """Capture one band; OCR happens after the frame-diff check."""
+                """Capture one band; OCR happens after the frame-diff check.
+
+                Returns ``(frame, stale, hidden)``: ``stale`` means the portal
+                source stopped delivering frames, ``hidden`` means the game
+                window is not on screen so there is nothing to read.
+                """
                 nonlocal last_sequence, last_fresh_at
                 if image is not None:
-                    return band, False
+                    return band, False, False
+                # Screen capture only sees what is on screen. While the game is
+                # behind another workspace the compositor is not drawing it, so
+                # grabbing would read the wrong window. Skip the grab and keep
+                # the last position until the game is visible again. The portal
+                # backend captures the window itself and is exempt.
+                if backend_name != "portal":
+                    visibility = game_visible()
+                    if visibility.visible is False:
+                        return None, False, True
                 captured = backend.grab(band_region)
                 sequence = getattr(captured, "sequence", None)
                 if sequence is not None:
@@ -335,16 +362,16 @@ async def run(args: argparse.Namespace) -> int:
                         # The captured window stopped delivering frames
                         # (closed, minimised or frozen pipeline); its last
                         # image must not keep the tracker locked.
-                        return captured.image, True
-                return captured.image, False
+                        return captured.image, True, False
+                return captured.image, False, False
 
             try:
                 # Capture and OCR are blocking; run them off the event loop so
                 # the WebSocket server keeps accepting clients during the first
                 # (slow) model load and each frame.
-                frame, stale_capture = await asyncio.to_thread(grab_band)
+                frame, stale_capture, hidden = await asyncio.to_thread(grab_band)
             except Exception as exc:  # noqa: BLE001 - keep tracking through hiccups
-                frame, stale_capture = None, False
+                frame, stale_capture, hidden = None, False, False
                 print(f"  capture error: {exc}", flush=True)
 
             result = None
@@ -407,7 +434,13 @@ async def run(args: argparse.Namespace) -> int:
             else:
                 failures = 0
 
-            state = gate.offer(coord, timestamp)
+            if hidden:
+                # The game is on another workspace: keep the last fix on screen
+                # instead of expiring it, and do not count it as a failed read.
+                state = gate.hold(timestamp)
+                coord = None
+            else:
+                state = gate.offer(coord, timestamp)
             fix = None
             matches: list[RegionFix] = []
             if state == LOCKED and gate.coord is not None:

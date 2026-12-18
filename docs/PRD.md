@@ -66,10 +66,11 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 **Prinsip: mesin dev hanya referensi pengujian, bukan batasan produk.** Aplikasi ditujukan untuk pengguna umum di Windows dan Linux. Konsekuensinya:
 - Tidak ada path, compositor, atau resolusi yang di-hardcode. Semua bergantung pada config dan kalibrasi.
 - Setiap backend capture berada di balik antarmuka yang sama, dan dipilih otomatis (dengan opsi override) berdasarkan OS/session.
-- Mode OCR koordinat memakai registry capture yang sama: `auto` memilih `portal`
-  (window capture) bila tersedia, lalu jatuh ke default platform (`grim`,
-  `mss`, `bettercam`). Menambah dukungan OS baru = menambah backend, bukan
-  mengubah tracker.
+- Mode OCR koordinat memakai registry capture yang sama: `auto` memilih default
+  platform (`grim`, `mss`, `bettercam`). `portal` (window capture) tetap
+  tersedia sebagai opt-in untuk tracking lintas workspace, dengan catatan di
+  Hyprland sesi screencast membuat compositor menyalin window penuh di CPU.
+  Menambah dukungan OS baru = menambah backend, bukan mengubah tracker.
 
 **Matriks dukungan (target rilis):**
 
@@ -182,7 +183,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **Phase 3 (CV Engine & Offline Tests):** ✅ selesai. Matcher dua tahap, donut mask, state machine, regression aset nyata.
 - **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
 - **Phase 5 (Mode Koordinat HUD):** ✅ selesai. OCR CTC `X,Y,Z` → affine per chart appsample, 15 chart + 15.547 marker, tile WebP, detektor palet dibuang.
-- **Phase 6 (Aplikasi Desktop & Efisiensi):** ✅ selesai di mesin dev. Jendela native pywebview + API kontrol loopback, backend capture `auto` (portal → default platform), OpenCV 1 thread, frame-diff skip, early-exit voting CTC.
+- **Phase 6 (Aplikasi Desktop & Efisiensi):** ✅ selesai di mesin dev. Jendela native pywebview + API kontrol loopback, backend capture `auto` (default platform; portal opt-in), OpenCV 1 thread, frame-diff skip, early-exit voting CTC.
 - **Phase 7 (Rilis Lintas Platform):** berikutnya. Uji Windows/X11 di mesin asli, paket installer (PyInstaller/AppImage), overlay always-on-top, auto-update aset per patch.
 - **Post-MVP:** quick-mark hotkey, dukungan ultrawide, minimap rotasi.
 

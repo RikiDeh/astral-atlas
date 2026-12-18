@@ -79,6 +79,35 @@ def test_portal_pipeline_fps_is_configurable() -> None:
         pipeline_description(1, 2, fps=0)
 
 
+def test_portal_pipeline_crops_the_hud_band() -> None:
+    """videocrop must sit before videoconvert so only the band is converted."""
+    desc = pipeline_description(
+        1, 2, frame_size=(2560, 1440), crop=(0, 1373, 586, 67)
+    )
+    assert "videocrop left=0 top=1373 right=1974 bottom=0" in desc
+    assert desc.index("videorate") < desc.index("videocrop") < desc.index("videoconvert")
+    # max-buffers=1 keeps only the newest band frame in flight.
+    assert "max-buffers=1" in desc
+
+
+def test_portal_pipeline_rejects_bad_crop() -> None:
+    with pytest.raises(ValueError, match="outside"):
+        pipeline_description(1, 2, frame_size=(100, 100), crop=(50, 50, 100, 10))
+    with pytest.raises(ValueError, match="frame_size"):
+        pipeline_description(1, 2, crop=(0, 0, 10, 10))
+
+
+def test_hud_band_matches_the_tracker_geometry() -> None:
+    from tracker.capture.portal_protocol import hud_band
+
+    # 1920x1080 reference: bottom-left strip the tracker reads.
+    assert hud_band((1920, 1080)) == (0, 1030, 440, 50)
+    x, y, width, height = hud_band((2560, 1440))
+    assert (x, y) == (0, 1373)
+    assert y + height <= 1440
+    assert width == int(440 * 2560 / 1920)
+
+
 def test_portal_backend_availability_is_boolean() -> None:
     assert isinstance(PortalBackend.is_available(), bool)
 

@@ -108,6 +108,7 @@ class PortalBackend(CaptureBackend):
         self._ready = threading.Event()
         self._stderr_thread: threading.Thread | None = None
         self._size: Size | None = None
+        self._band: tuple[int, int, int, int] | None = None
         self._error: str | None = None
         self._log_tail: list[str] = []
 
@@ -183,6 +184,9 @@ class PortalBackend(CaptureBackend):
                 if event == "ready":
                     try:
                         self._size = Size(int(payload["width"]), int(payload["height"]))
+                        band = payload.get("band")
+                        if isinstance(band, (list, tuple)) and len(band) == 4:
+                            self._band = tuple(int(value) for value in band)
                     except (KeyError, TypeError, ValueError):
                         self._error = f"invalid ready message: {payload!r}"
                         print(f"portal: {self._error}", file=sys.stderr, flush=True)
@@ -261,14 +265,43 @@ class PortalBackend(CaptureBackend):
             buffer.extend(byte)
         return buffer.decode("utf-8", errors="replace").strip()
 
+    @property
+    def band(self) -> tuple[int, int, int, int] | None:
+        """``(x, y, w, h)`` of the HUD band inside the captured window."""
+        return self._band
+
+    def _relative_crop(self, region: Region | None) -> list[int] | None:
+        """Translate a window-space ``region`` into a crop of the helper's band.
+
+        The helper only streams the HUD band (``self._band``), so a request for
+        that whole band needs no crop at all, and anything else is expressed
+        relative to the band's origin.
+        """
+        if region is None:
+            return None
+        band = self._band
+        if band is None:
+            return [region.x, region.y, region.width, region.height]
+        band_x, band_y, band_w, band_h = band
+        if (
+            region.x == band_x
+            and region.y == band_y
+            and region.width == band_w
+            and region.height == band_h
+        ):
+            return None
+        return [
+            region.x - band_x,
+            region.y - band_y,
+            region.width,
+            region.height,
+        ]
+
     def grab(self, region: Region | None = None) -> CaptureFrame:
         self._ensure_started()
         if region is not None:
             self.validate_region(region)
-        crop = (
-            [region.x, region.y, region.width, region.height] if region is not None else None
-        )
-        self._send({"cmd": "grab", "crop": crop})
+        self._send({"cmd": "grab", "crop": self._relative_crop(region)})
         width, height, sequence = decode_header(
             self._read_exact(HEADER_SIZE, self.grab_timeout)
         )

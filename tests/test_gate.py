@@ -167,3 +167,25 @@ def test_real_teleport_to_a_shorter_coordinate_still_relocks() -> None:
     states = [gate.offer(_c(375, -6000), 1.0 + i * 0.5) for i in range(15)]
     assert LOCKED in states
     assert gate.coord == _c(375, -6000)
+
+
+def test_hold_keeps_the_position_without_a_time_limit() -> None:
+    """Hiding the game must not expire the last fix like a failed read does."""
+    gate = FixGate(hold_seconds=2.0)
+    assert gate.offer(_c(1373, 724), 0.0) == SEARCHING
+    assert gate.offer(_c(1373, 724), 0.5) == LOCKED
+    # A failed read would expire after hold_seconds...
+    assert gate.offer(None, 1.0) == PAUSED
+    assert gate.offer(None, 10.0) == SEARCHING
+    # ...but holding (game hidden) keeps the dot indefinitely.
+    gate = FixGate(hold_seconds=2.0)
+    gate.offer(_c(1373, 724), 0.0)
+    gate.offer(_c(1373, 724), 0.5)
+    for step in range(20):
+        assert gate.hold(1.0 + step * 5.0) == PAUSED
+    assert gate.coord == _c(1373, 724)
+
+
+def test_hold_without_a_lock_is_searching() -> None:
+    gate = FixGate()
+    assert gate.hold(0.0) == SEARCHING

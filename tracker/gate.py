@@ -110,6 +110,18 @@ class FixGate:
         predicted = WorldCoordinate(x=sx * (ts[-1] + 1) + ix, y=sy * (ts[-1] + 1) + iy, z=window[-1].z)
         return speed, predicted
 
+    def hold(self, now: float) -> str:
+        """Keep the last position while the game is not visible.
+
+        Unlike :meth:`offer` with ``None`` (a failed read that expires after
+        ``hold_seconds``), hiding the game has no time limit: the dot stays on
+        the last known position until frames come back.
+        """
+        if self.coord is None:
+            return SEARCHING
+        self.last_accept = now
+        return PAUSED
+
     def offer(self, coord: WorldCoordinate | None, now: float) -> str:
         """Feed one candidate and return ``LOCKED``/``PAUSED``/``SEARCHING``."""
         if coord is None:

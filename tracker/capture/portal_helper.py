@@ -33,7 +33,8 @@ import dbus.mainloop.glib
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import GLib, Gst  # noqa: E402
+gi.require_version("GstVideo", "1.0")
+from gi.repository import GLib, Gst, GstVideo  # noqa: E402
 
 PROTOCOL_PATH = Path(__file__).with_name("portal_protocol.py")
 _spec = importlib.util.spec_from_file_location("wuwa_portal_protocol", PROTOCOL_PATH)
@@ -169,12 +170,20 @@ class PortalSession:
 
 
 def build_pipeline(
-    node_id: int, fd: int, fps: int = protocol.DEFAULT_CAPTURE_FPS
+    node_id: int,
+    fd: int,
+    fps: int = protocol.DEFAULT_CAPTURE_FPS,
+    *,
+    frame_size: tuple[int, int] | None = None,
+    crop: tuple[int, int, int, int] | None = None,
 ) -> Gst.Pipeline:
     # Cap the stream at ``fps`` before the colour conversion: the tracker polls
     # at ~2 Hz, so converting/copying 60-144 source frames per second was pure
-    # wasted CPU and memory bandwidth.
-    pipeline = Gst.parse_launch(pipeline_description(node_id, fd, fps))
+    # wasted CPU and memory bandwidth. The optional ``videocrop`` keeps only
+    # the HUD band, so the pipe carries ~100 KB per frame instead of 11 MB.
+    pipeline = Gst.parse_launch(
+        pipeline_description(node_id, fd, fps, frame_size=frame_size, crop=crop)
+    )
     if not isinstance(pipeline, Gst.Pipeline):  # pragma: no cover - parse failure
         raise RuntimeError("could not create GStreamer pipeline")
     return pipeline
@@ -284,7 +293,12 @@ def main(argv: list[str] | None = None) -> int:
     log(message=f"Window {width}x{height} terhubung (node {node_id}).")
 
     fd = session_api.open_pipewire(session)
-    pipeline = build_pipeline(node_id, fd, args.fps)
+    # Crop the HUD band inside GStreamer so the pipe only carries the small
+    # strip the tracker reads (a few dozen KB instead of the whole window).
+    band = protocol.hud_band((width, height))
+    pipeline = build_pipeline(
+        node_id, fd, args.fps, frame_size=(width, height), crop=band
+    )
     frames = FrameState()
 
     appsink = pipeline.get_by_name("sink")
@@ -302,6 +316,12 @@ def main(argv: list[str] | None = None) -> int:
         structure = caps.get_structure(0)
         frame_width = int(structure.get_value("width"))
         frame_height = int(structure.get_value("height"))
+        # videocrop/videoconvert can pad each row (stride != width*3); read the
+        # real stride from the video meta so the pixels are repacked tightly.
+        stride = frame_width * 3
+        meta = GstVideo.buffer_get_video_meta(buffer)
+        if meta is not None and meta.n_planes >= 1:
+            stride = int(meta.stride[0])
         ok, mapinfo = buffer.map(Gst.MapFlags.READ)
         if not ok:
             return Gst.FlowReturn.OK
@@ -309,7 +329,16 @@ def main(argv: list[str] | None = None) -> int:
             data = bytes(mapinfo.data)
         finally:
             buffer.unmap(mapinfo)
-        expected = frame_width * frame_height * 3
+        row_bytes = frame_width * 3
+        if stride != row_bytes:
+            if len(data) < stride * frame_height:
+                log(message=f"short frame {len(data)} (stride {stride} x {frame_height})")
+                return Gst.FlowReturn.OK
+            data = b"".join(
+                data[row * stride : row * stride + row_bytes]
+                for row in range(frame_height)
+            )
+        expected = row_bytes * frame_height
         if len(data) != expected:
             log(message=f"unexpected frame size {len(data)} (expected {expected})")
             return Gst.FlowReturn.OK
@@ -351,7 +380,13 @@ def main(argv: list[str] | None = None) -> int:
         pipeline.set_state(Gst.State.NULL)
         return 1
     first_width, first_height, _ = first
-    log(event="ready", width=first_width, height=first_height, node=node_id)
+    log(
+        event="ready",
+        width=width,
+        height=height,
+        band=list(band),
+        node=node_id,
+    )
 
     commands = threading.Thread(
         target=command_loop, args=(frames, loop, pipeline), daemon=True

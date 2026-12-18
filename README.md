@@ -10,7 +10,7 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 ## Status
 - **Phase 0–4:** selesai — capture pasif, kalibrasi, CV engine, WebSocket bridge, dan web UI Leaflet.
 - **Phase 5 (mode OCR koordinat):** selesai — HUD `X,Y,Z` dibaca model CTC 1 MB, dipetakan ke 15 chart appsample dengan affine terkalibrasi; 15.547 marker + ikon appsample.
-- **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (portal → platform default) sehingga Windows/X11 ikut jalan. `localStorage` bertahan antar-launch (port UI stabil + storage persisten).
+- **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (default platform; portal opt-in) sehingga Windows/X11 ikut jalan. `localStorage` bertahan antar-launch (port UI stabil + storage persisten).
 - **Phase 7 (berikutnya):** uji live lintas platform (Windows/X11), overlay always-on-top, dan paket installer.
 
 **Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
@@ -112,10 +112,13 @@ tetap jalan saat pindah workspace.
 - `--fps 2` sudah cukup dan ramah PC lemah; gerak dot di UI tetap halus.
   Tracker memaksa OpenCV 1 thread dan melewati OCR saat crop HUD identik
   (frame-diff skip), jadi CPU-nya ~4 ms/frame.
-- Backend capture `auto` (default): `portal` (window capture, tetap jalan saat
-  pindah workspace) bila tersedia, kalau tidak jatuh ke default platform
-  (`grim` di Wayland, `mss` di X11/Windows, `bettercam` di Windows). Pilih
-  manual dengan `--backend portal|grim|mss|bettercam`.
+- Backend capture `auto` (default) memakai backend platform: `grim` di
+  Wayland, `mss` di X11/Windows, `bettercam` di Windows — grab on-demand,
+  ringan. `--backend portal` (window capture) tetap jalan saat pindah
+  workspace, tapi di Hyprland sesi screencast membuat compositor menyalin
+  window penuh di CPU (~65% satu core di 2560×1440), jadi opt-in. Saat game
+  tidak tampil di layar, tracker berhenti grab dan menahan posisi terakhir
+  (`PAUSED`).
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
 - Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs

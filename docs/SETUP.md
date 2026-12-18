@@ -402,7 +402,7 @@ sama, aplikasi tidak butuh Vite maupun browser.
 | :--- | :--- | :--- |
 | `--port` | `17500` | Port server UI (port tetap supaya `localStorage` bertahan; otomatis pindah bila terpakai) |
 | `--tracker-port` | `8765` | Port WebSocket tracker yang dipakai aplikasi |
-| `--backend` | `auto` | Backend capture untuk tracker (`auto` → portal → default platform) |
+| `--backend` | `auto` | Backend capture tracker (`auto` = default platform: grim/mss/bettercam; `portal` opt-in) |
 | `--fps` | `2` | Frekuensi update tracker |
 | `--dev URL` | — | Buka dev server yang sudah jalan, bukan `web/dist` |
 | `--headless` | mati | Sajikan saja tanpa jendela, cetak URL-nya |
@@ -527,7 +527,7 @@ Opsi penting:
 
 | Flag | Default | Keterangan |
 | :--- | :--- | :--- |
-| `--backend` | `auto` | `auto` = `portal` bila tersedia, kalau tidak default platform (`grim` Wayland, `mss` X11/Windows, `bettercam` Windows) |
+| `--backend` | `auto` | `auto` = default platform (`grim` Wayland, `mss` X11/Windows, `bettercam` Windows); `portal` opt-in untuk capture window lintas workspace |
 | `--reader` | `auto` | `auto` memakai CTC bila model ada, `rapid` memaksa RapidOCR |
 | `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
 | `--fps` | `2` | 1–3 cukup; OCR CTC ~4 ms/frame |
@@ -542,19 +542,29 @@ Opsi penting:
 | OCR CTC per frame | ~4 ms CPU (1 thread OpenCV, early-exit 2 crop) |
 | Frame HUD identik (diam/menu) | 0 ms — OCR dilewati (frame-diff skip) |
 | `resolve_matches` per frame | <0.01 ms |
-| Pipeline portal (window capture) | dibatasi 5 fps (`videorate drop-only=true`) sebelum `videoconvert`; 60 fps → 5 fps = konversi & salin frame turun 12× |
+| Capture `grim` (default Wayland) | +2.5% Hyprland di 2 fps (8% → 10.5%) |
+| Helper portal (window capture) | **0.2%** satu core — band HUD di-crop di GStreamer (`videocrop`), 2 fps, `max-buffers=1`; pipe ~0.2 MB/s, bukan 22 MB/s |
+| Sesi portal terbuka (Hyprland) | **+53–65% CPU compositor** (2560×1440; copy `wl_shm` CPU di Hyprland, tak bisa diatur klien) |
 | Animasi UI saat jendela tidak fokus | dijeda (`animation-play-state: paused`) |
 | Server UI desktop idle | ~0.2 ms per 3 s |
 
-Tiga penghemat utama: `cv2.setNumThreads(1)` (default OpenCV mengikuti jumlah
-core: 161 ms → 37 ms CPU di mesin 16 core), early-exit voting CTC (20
-inferensi → 2 inferensi saat bacaan sudah jelas), dan batas fps pipeline portal
-(copy frame di helper 5% → 0.5% satu core di 1080p60; tidak ada pemrosesan di
-60–144 fps lagi).
+Penghemat utama: `cv2.setNumThreads(1)` (default OpenCV mengikuti jumlah core:
+161 ms → 37 ms CPU di mesin 16 core), early-exit voting CTC (20 inferensi → 2
+saat bacaan jelas), dan crop band HUD di pipeline portal (`videocrop` sebelum
+`videoconvert`: helper 4% → 0.2% satu core, pipe 22 MB/s → ~0.2 MB/s).
 
-Catatan penting soal disk: capture portal berjalan lewat shared memory dan pipe
-stdout, **bukan file** — tracker tidak menulis frame ke SSD (hanya token portal
-~100 byte dan log beberapa KB per sesi).
+**Kenapa portal opt-in:** begitu sesi screencast terbuka, Hyprland menyalin
+window game 2560×1440×4 byte ke buffer `wl_shm` di CPU (~880 MB/s di 60 Hz,
+~2 GB/s di 144 Hz) — bahkan tanpa satu pun grab dari kita. Itu yang membuat
+video fullscreen stutter di mesin dengan VRAM/GPU mepet. Karena itu `auto`
+memakai `grim` (grab on-demand) dan portal hanya dipilih eksplisit dengan
+`--backend portal`. Saat game tidak tampil di layar, tracker berhenti grab dan
+menahan posisi terakhir (`PAUSED`) — dot tidak hilang, hanya tidak update.
+
+Catatan penting soal disk: capture berjalan lewat shared memory dan pipe
+stdout, **bukan file** — tracker tidak menulis frame ke SSD (`/proc/<pid>/io`
+`write_bytes` = 0 selama 15 detik uji; hanya token portal ~100 byte dan log
+beberapa KB per sesi).
 
 ### Cara membaca koordinat
 
@@ -593,6 +603,9 @@ stdout, **bukan file** — tracker tidak menulis frame ke SSD (hanya token porta
 | `WebKitGTK/PyGObject tidak ditemukan` | Linux: `sudo pacman -S webkit2gtk-4.1 python-gobject` (Debian/Ubuntu: `gir1.2-webkit2-4.1 python3-gi`) |
 | UI belum dibangun | `cd web && npm install && npm run build`, lalu ulangi `python scripts/run_desktop.py` |
 | Ingin pakai browser saja | `python scripts/run_desktop.py --headless` lalu buka URL yang dicetak |
+| Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |
+| Video fullscreen stutter saat tracker jalan | Kamu memakai `--backend portal` di Hyprland: sesi screencast menyalin window di CPU. Pakai default (`grim`) atau taruh game di monitor lain. |
+| `portal did not respond` / DBus NoReply | Portal Hyprland macet; `systemctl --user restart xdg-desktop-portal-hyprland` lalu ulangi. |
 
 ---
 

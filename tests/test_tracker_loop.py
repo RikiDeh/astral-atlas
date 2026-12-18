@@ -73,18 +73,12 @@ def test_band_region_scales_with_resolution(tracker_script) -> None:
         assert region.x + region.width <= size[0]
 
 
-def test_auto_backend_prefers_window_capture(tracker_script, monkeypatch) -> None:
+def test_auto_backend_uses_platform_default(tracker_script, monkeypatch) -> None:
+    """auto must not prefer the portal: an open screencast burns compositor CPU."""
     assert tracker_script.resolve_backend_name("mss") == "mss"
     assert tracker_script.resolve_backend_name("grim") == "grim"
-    monkeypatch.setattr(
-        "tracker.capture.available_backends",
-        lambda: {"portal": True, "grim": True, "mss": True, "bettercam": False},
-    )
-    assert tracker_script.resolve_backend_name("auto") == "portal"
-    # Without a portal (Windows/X11) auto falls back to the platform default.
-    monkeypatch.setattr(
-        "tracker.capture.available_backends",
-        lambda: {"portal": False, "grim": True, "mss": True, "bettercam": False},
-    )
+    assert tracker_script.resolve_backend_name("portal") == "portal"
+    monkeypatch.setattr("tracker.capture.detect_backend_name", lambda: "grim")
+    assert tracker_script.resolve_backend_name("auto") == "grim"
     monkeypatch.setattr("tracker.capture.detect_backend_name", lambda: "mss")
     assert tracker_script.resolve_backend_name("auto") == "mss"
