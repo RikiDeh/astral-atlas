@@ -31,15 +31,6 @@ export interface TrackerPayload {
   region?: string | null;
   /** Every region whose bounds contain the coordinate (sub-maps overlap the overworld). */
   matches?: TrackerMatch[];
-  /** Layered scene detected from the HUD minimap, when coordinates are ambiguous. */
-  scene?: TrackerScene | null;
-}
-
-/** Scene identified from the minimap; ``scores`` are palette distances. */
-export interface TrackerScene {
-  region: string;
-  margin: number;
-  scores?: Record<string, number>;
 }
 
 export interface TrackerSnapshot extends TrackerPayload {
@@ -69,15 +60,6 @@ export interface MapMarker {
   group?: string;
   /** Icon path served from /icons/ when available. */
   icon?: string;
-}
-
-export interface MapManifest {
-  width: number;
-  height: number;
-  tileSize: number;
-  minZoom: number;
-  maxZoom: number;
-  tileCount: number;
 }
 
 /** Source region folded into a display map, with its pixel offset on that canvas. */

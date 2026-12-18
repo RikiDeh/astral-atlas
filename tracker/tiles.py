@@ -1,9 +1,12 @@
 """Generate a Leaflet-compatible tile pyramid from a user-supplied map image.
 
-Tiles use standard XYZ layout: ``{z}/{x}/{y}.png`` with row 0 at the top and
-256x256 PNGs (edge tiles padded with transparency). The map is downscaled for
-lower zoom levels and is never upscaled, so max zoom keeps native detail.
-The accompanying ``tiles.json`` carries the bounds for ``L.CRS.Simple``.
+Tiles use standard XYZ layout: ``{z}/{x}/{y}.{ext}`` with row 0 at the top and
+256x256 tiles (edge tiles padded with transparency). PNG and WebP output are
+supported; WebP keeps the same visual quality at roughly a tenth of the bytes,
+which matters because a full chart catalog is thousands of tiles. The map is
+downscaled for lower zoom levels and is never upscaled, so max zoom keeps
+native detail. The accompanying ``tiles.json`` carries the bounds for
+``L.CRS.Simple``.
 """
 
 from __future__ import annotations
@@ -68,13 +71,23 @@ def _tile_is_transparent(tile: Image.Image) -> bool:
     return tile.getchannel("A").getextrema() == (0, 0)
 
 
-def _save_tile(tile: Image.Image, tile_size: int, path: Path) -> None:
+#: Output formats: extension -> (Pillow format, save options).
+TILE_FORMATS: dict[str, tuple[str, dict[str, Any]]] = {
+    "png": ("PNG", {"optimize": True}),
+    "webp": ("WEBP", {"quality": 90, "method": 4}),
+}
+
+
+def _save_tile(
+    tile: Image.Image, tile_size: int, path: Path, image_format: str = "png"
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if tile.size != (tile_size, tile_size):
         canvas = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
         canvas.paste(tile, (0, 0))
         tile = canvas
-    tile.save(path, format="PNG", optimize=True)
+    pil_format, options = TILE_FORMATS[image_format]
+    tile.save(path, format=pil_format, **options)
 
 
 def build_tile_pyramid(
@@ -84,10 +97,16 @@ def build_tile_pyramid(
     max_zoom: int | None = None,
     skip_transparent: bool = True,
     manifest_path: str | Path | None = None,
+    image_format: str = "png",
 ) -> TilePyramid:
-    """Build ``{z}/{x}/{y}.png`` tiles and write a manifest."""
+    """Build ``{z}/{x}/{y}.{ext}`` tiles and write a manifest."""
     if tile_size <= 0:
         raise TileError("tile_size must be positive")
+    if image_format not in TILE_FORMATS:
+        raise TileError(
+            f"unsupported tile format: {image_format} "
+            f"(expected one of {', '.join(sorted(TILE_FORMATS))})"
+        )
     image = _open_source(source)
     width, height = image.size
     if width <= 0 or height <= 0:
@@ -124,7 +143,12 @@ def build_tile_pyramid(
                 tile = level.crop(box)
                 if skip_transparent and _tile_is_transparent(tile):
                     continue
-                _save_tile(tile, tile_size, out_dir / str(zoom) / str(tile_x) / f"{tile_y}.png")
+                _save_tile(
+                    tile,
+                    tile_size,
+                    out_dir / str(zoom) / str(tile_x) / f"{tile_y}.{image_format}",
+                    image_format,
+                )
                 tile_count += 1
 
     pyramid = TilePyramid(

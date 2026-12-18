@@ -18,7 +18,6 @@ web/dist/
 config.json
 assets/
 web/public/tiles/
-web/public/markers.json
 web/public/markers/
 web/public/regions.json
 *.log

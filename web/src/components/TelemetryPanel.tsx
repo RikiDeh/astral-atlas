@@ -14,7 +14,6 @@ interface TelemetryPanelProps {
   confidence: number;
   position: { x: number; y: number } | null;
   world: TrackerWorld | null;
-  sceneLabel: string | null;
   receivedAt: number | null;
   follow: boolean;
   onToggleFollow: () => void;
@@ -34,7 +33,6 @@ export function TelemetryPanel({
   confidence,
   position,
   world,
-  sceneLabel,
   receivedAt,
   follow,
   onToggleFollow,
@@ -86,17 +84,6 @@ export function TelemetryPanel({
           <dd>{formatAge(age)}</dd>
         </div>
       </dl>
-
-      {sceneLabel ? (
-        <p
-          className="scene-line"
-          title="Layered scene detected from the HUD minimap"
-        >
-          <span className="scene-line__dot" aria-hidden="true" />
-          <span className="micro-label">Layer</span>
-          <strong>{sceneLabel}</strong>
-        </p>
-      ) : null}
 
       <button
         type="button"

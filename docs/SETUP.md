@@ -228,7 +228,8 @@ Catatan penting:
 
 ## 6. Pipeline Aset Peta
 
-Aset **tidak** masuk repo (`assets/`, `web/public/tiles/`, dan `web/public/markers.json` di-ignore). Sediakan gambar peta sendiri.
+Aset **tidak** masuk repo (`assets/`, `web/public/tiles/`, dan
+`web/public/markers/` di-ignore). Sediakan gambar peta sendiri.
 
 ### Tile Leaflet
 
@@ -236,7 +237,12 @@ Aset **tidak** masuk repo (`assets/`, `web/public/tiles/`, dan `web/public/marke
 python scripts/generate_tiles.py ~/maps/jinzhou.png -o web/public/tiles --clean
 ```
 
-Output: `{z}/{x}/{y}.png` (XYZ, baris 0 di atas), edge tile dipadding transparan, dan `web/public/tiles/tiles.json` berisi `width`, `height`, `max_zoom`, `bounds`, dll.
+Output: `{z}/{x}/{y}.png` (XYZ, baris 0 di atas), edge tile dipadding
+transparan, dan `web/public/tiles/tiles.json` berisi `width`, `height`,
+`max_zoom`, `bounds`, dll. Untuk katalog appsample, `build_web_regions.py`
+menulis tile per chart ke `web/public/tiles/<slug>/` dalam format **WebP**
+(default; `--tile-format png` bila perlu) — katalog 15 peta turun dari ~438 MB
+ke ~98 MB.
 
 UI memakai piramida dengan konvensi: **z = maxZoom adalah resolusi native**, z0 adalah seluruh peta. Karena itu `CRS.Simple` diskalakan `1 / 2^maxZoom` agar pin dan tile memakai koordinat piksel peta yang sama:
 
@@ -244,7 +250,7 @@ UI memakai piramida dengan konvensi: **z = maxZoom adalah resolusi native**, z0 
 const crs = L.extend({}, L.CRS.Simple, {
   transformation: new L.Transformation(1 / 2 ** maxZoom, 0, -1 / 2 ** maxZoom, 0),
 });
-L.tileLayer("/tiles/{z}/{x}/{y}.png", {
+L.tileLayer("/tiles/<slug>/{z}/{x}/{y}.webp", {
   tileSize: 256,
   minZoom: 0,
   maxZoom,
@@ -254,7 +260,8 @@ L.tileLayer("/tiles/{z}/{x}/{y}.png", {
 });
 ```
 
-Manifest dibaca dari `/tiles/tiles.json`. Jika tile belum digenerate, UI tetap tampil dengan peringatan setup.
+Daftar chart dan path tile-nya dibaca dari `/regions.json`. Jika tile belum
+digenerate, UI menampilkan peringatan setup.
 
 ### Preprocessing untuk CV
 
@@ -400,20 +407,28 @@ jadi tidak perlu menghafal perintah terminal.
 
 ### Marker layer
 
-UI mencoba `/markers.json`; jika tidak ada, dipakai `/markers.example.json` (demo). Salin contoh untuk mulai mengedit:
+Marker dibaca per chart dari `/markers/<slug>.json` (daftar chart di
+`/regions.json`), semuanya di-generate oleh `scripts/build_web_regions.py`
+dari cache appsample yang git-ignored:
 
 ```bash
-cp web/public/markers.example.json web/public/markers.json
+python scripts/build_web_regions.py --all
 ```
 
 ```json
 [
-  { "id": "chest-01", "name": "Fallen Caravan", "category": "Chest",
-    "x": 386, "y": 702, "description": "Opsional" }
+  { "id": "30:48824", "name": "Chest / Tidal Heritages", "category": "Featured",
+    "group": "Featured", "type": "z7", "x": 1612.3, "y": 3945.62,
+    "description": null, "icon": "icons/z7-pin.png" }
 ]
 ```
 
-`x`/`y` memakai piksel gambar peta asli (origin kiri-atas). Kategori menjadi chip filter otomatis. Status "found" disimpan di `localStorage` browser, bukan di server. Panel marker mendukung pencarian, filter kategori, filter "Hide found", tombol "Show on map", "Mark as found", dan "Clear found marks".
+`x`/`y` memakai piksel chart asli (origin kiri-atas). Kategori menjadi chip
+filter otomatis; ikon diambil dari `/icons/<nama>.png` (aset Kuro, git-ignored)
+dengan fallback sprite kategori. Status "found" disimpan di `localStorage`
+browser, bukan di server. Panel marker mendukung pencarian, filter kategori,
+filter "Hide found", tombol "Show on map", "Mark as found", dan "Clear found
+marks".
 
 ### Perilaku UI
 
@@ -422,37 +437,42 @@ cp web/public/markers.example.json web/public/markers.json
 - **Kontrol peta** di bawah-tengah: tombol zoom `+`/`−`, **Fit map** untuk melihat seluruh peta, dan **Center me** untuk kembali ke posisi pemain (sekaligus mengaktifkan follow).
 - **Auto-follow** aktif secara default; pan manual mematikannya. Baris **Follow player** di panel Signal bisa diklik seluruhnya dan menjelaskan status kamera.
 - **Laptop/desktop:** panel Signal di kiri, Wayfinder Index di kanan. **Mobile:** tab Map/Signal/Index dengan drawer.
-- Jika tile belum ada, muncul peringatan berisi perintah `generate_tiles.py`.
+- Jika tile belum ada, muncul peringatan berisi perintah `build_web_regions.py --all`.
 
 ---
 
 ## 8b. Live Map Koordinat (OCR)
 
 Mode ini membaca angka `X,Y,Z` di kiri-bawah HUD dan memetakan langsung ke
-peta region Kuro. Dot berada di posisi asli; minimap tidak dicocokkan ke peta.
+chart appsample. Dot berada di posisi asli; minimap tidak dicocokkan ke peta.
 
 ### Siapkan aset (sekali)
 
 ```bash
-python scripts/import_kuro_assets.py --region all --workers 12
-python scripts/build_web_regions.py --all
-python scripts/fetch_ctc_model.py
+python scripts/import_kuro_assets.py --region all --workers 12   # ikon marker
+python scripts/import_appsample.py                              # decode marker bundle
+python scripts/fetch_appsample_tiles.py                         # tile chart + mosaic
+python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
+python scripts/fetch_ctc_model.py                               # model OCR
 ```
 
-`import_kuro_assets.py` mengunduh tile resmi Kuro + marker komunitas ke
-`assets/` (git-ignored). `build_web_regions.py --all` menyatukan wilayah
-overworld se-frame menjadi peta besar **Huanglong** (Jinzhou + Mengzhou) dan
-**Rinascita** (Ragunna + Septimont), mempertahankan peta layered (Lahai Roi,
-Dimmr Plains, Vault Underground, Avinoleum, Fabricatorium of the Deep, Tethys'
-Deep, Time Rift Ruins, Mengshu Tianluo) sebagai kanvas terpisah, lalu membuat
-tile pyramid, marker, dan `web/public/regions.json` (berisi label, grup, serta
-offset member untuk penempatan dot). `fetch_ctc_model.py` mengunduh model OCR
+`import_kuro_assets.py` mengunduh ikon marker Kuro + data IMAO ke `assets/`
+(git-ignored). `fetch_appsample_tiles.py` mengunduh tile appsample dan
+menjahitnya menjadi mosaic per peta di `assets/appsample_cache/charts/`.
+`build_web_regions.py --all` lalu menulis 15 chart appsample (**Huanglong**,
+Tethys' Deep, **Rinascita**, Riccioli Islands, Vault Underground, Beohr Waters,
+Avinoleum, Septimont, Fabricatorium of the Deep, Sanguis Plateaus, Lahai Roi,
+Frostlands Surface, Dimmr Plains, Mengzhou, Simulacrum Nexus) lengkap dengan
+tile pyramid WebP, daftar marker per chart, dan `web/public/regions.json`
+(label, grup, affine `hudToChart`). `fetch_ctc_model.py` mengunduh model OCR
 1 MB dari IMAO (GPL-3.0) ke `assets/models/`; model **tidak** ikut di-commit.
 
-Peta gabungan memakai grid tile Kuro absolut yang sama dengan importer marker
-(`game_to_pixel`), bukan gambar yang diregangkan. Tile/marker lama untuk
-provinsi yang sudah digabung dibersihkan otomatis saat `--all`; aset sumber di
-`assets/maps/` tetap utuh untuk resolusi tracker.
+Proyeksi HUD memakai affine `hudToChart` per chart yang diturunkan dari
+alignment chart appsample; kalibrasi skala in-game IMAO
+(`assets/kuro_cache/scene-calibrations.json`) dilipat ke affine itu untuk chart
+yang punya datanya (Tethys, Dimmr, Lahai, Vault, Simulacrum). Chart dan marker
+lama dibersihkan otomatis saat `--all`; aset sumber di `assets/maps/` dan
+`assets/kuro_cache/` tetap utuh untuk skrip alignment dan tes.
 
 ### Jalankan
 
@@ -475,9 +495,6 @@ Opsi penting:
 | `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
 | `--fps` | `2` | 1–3 cukup; OCR CTC ~1 ms/frame |
 | `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; hanya relevan bila koordinat cocok ke beberapa layered map) |
-| `--tiles` | `assets/kuro_cache/tiles` | Cache tile Kuro yang dipakai detektor scene minimap (opsional) |
-| `--scene` | mati | Nyalakan detektor palet minimap (eksperimental; default mati) |
-| `--no-scene` | — | Alias lama untuk memastikan detektor mati |
 | `--debug` | mati | Tampilkan teks hasil OCR |
 
 ### Cara membaca koordinat
@@ -499,9 +516,7 @@ Opsi penting:
   Frostlands Surface (frame 8), jadi angka HUD saja tidak cukup untuk memilih
   layer: UI hanya berpindah peta otomatis bila koordinat cocok ke **satu**
   peta; bila beberapa layered map berbagi koordinat, peta pilihan user
-  dipertahankan. Detektor palet minimap (`--scene`) eksperimental dan mati
-  default; bila dinyalakan, ia mengisi `scene` (`region`, `margin`, `scores`)
-  setelah beberapa frame sepakat.
+  dipertahankan.
 - Gate meminta dua frame yang sama sebelum lock pertama, lalu menahan posisi
   terakhir selama 6 detik bila pembacaan gagal (menu, flash, transisi).
 
@@ -512,7 +527,7 @@ Opsi penting:
 | `CTC model not found` | Jalankan `python scripts/fetch_ctc_model.py` |
 | `onnxruntime is required` | `pip install onnxruntime` lalu ulangi |
 | Teks terbaca tapi region `None` | Pastikan aset region lengkap; `--debug` untuk melihat angka |
-| Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Peta layered yang berbagi koordinat dengan overworld tidak ditebak otomatis; pilih peta yang benar di pemilih peta (pilihanmu diingat). Untuk memaksa scene lewat CLI, pakai `--frame 906`. |
+| Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Peta layered yang berbagi koordinat dengan overworld tidak ditebak otomatis; pilih peta yang benar di pemilih peta (pilihanmu diingat). Untuk memaksa satu frame lewat CLI, pakai `--frame 906`. |
 | OCR sering gagal | Pastikan UI koordinat aktif di pengaturan game; coba `--reader rapid` |
 | Frame rate berat di PC lemah | Turunkan `--fps 1` dan tutup UI berat; model CTC tetap ringan |
 

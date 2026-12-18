@@ -73,6 +73,20 @@ def test_manifest_path_override(tmp_path) -> None:
     assert not (tmp_path / "tiles" / "tiles.json").exists()
 
 
+def test_webp_tiles_keep_size_and_alpha(tmp_path) -> None:
+    source = gradient_image().copy()
+    source.putalpha(128)  # semi-transparent, like the appsample chart margins
+    pyramid = build_tile_pyramid(
+        source, tmp_path, tile_size=128, max_zoom=1, image_format="webp"
+    )
+    assert pyramid.tile_count == 8
+    assert not list(tmp_path.glob("**/*.png"))
+    tile = Image.open(tmp_path / "1" / "0" / "0.webp")
+    assert tile.size == (128, 128)
+    assert tile.mode == "RGBA"
+    assert tile.getchannel("A").getextrema()[0] < 255
+
+
 def test_invalid_inputs(tmp_path) -> None:
     with pytest.raises(TileError):
         build_tile_pyramid(tmp_path / "missing.png", tmp_path / "out")
@@ -80,3 +94,5 @@ def test_invalid_inputs(tmp_path) -> None:
         build_tile_pyramid(gradient_image(10, 10), tmp_path / "out", tile_size=0)
     with pytest.raises(TileError, match="max_zoom"):
         build_tile_pyramid(gradient_image(10, 10), tmp_path / "out", max_zoom=99)
+    with pytest.raises(TileError, match="format"):
+        build_tile_pyramid(gradient_image(10, 10), tmp_path / "out", image_format="gif")

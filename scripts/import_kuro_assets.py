@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Import Wuthering Waves map tiles & markers for local use (git-ignored).
 
-Downloads region metadata, official Kuro map tiles, and community-curated
-marker datasets (from kahvia-d/IMAO & Kuro public static CDN) into ``assets/``,
-stitches full-region reference maps, converts markers into ``web/public/markers.json``
-format, and optionally activates a region for the Web UI & CV tracker.
+Downloads region metadata, official Kuro map tiles, community-curated marker
+datasets (from kahvia-d/IMAO & Kuro public static CDN), and marker icons into
+``assets/``, and stitches full-region reference maps for the alignment and
+tracker scripts.
+
+The web map catalog is built separately by ``scripts/build_web_regions.py``
+from the appsample charts.
 
 Examples:
     python scripts/import_kuro_assets.py --list
-    python scripts/import_kuro_assets.py --region jinzhou --activate jinzhou
+    python scripts/import_kuro_assets.py --region jinzhou
     python scripts/import_kuro_assets.py --region all --workers 12
 """
 
@@ -16,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -33,8 +35,6 @@ if str(ROOT) not in sys.path:
 
 from tracker.coordinates import game_to_pixel  # noqa: E402
 from tracker.marker_catalog import TypeInfo, build_type_info, icon_ids  # noqa: E402
-from tracker.preprocess import MODES, PreprocessParams, save_preprocessed_map  # noqa: E402
-from tracker.tiles import build_tile_pyramid  # noqa: E402
 
 IMAO_RAW_BASE = "https://raw.githubusercontent.com/kahvia-d/IMAO/main"
 WW_DATA_RAW_BASE = "https://raw.githubusercontent.com/Arikatsu/WutheringWaves_Data/3.8"
@@ -387,41 +387,6 @@ def export_region_markers(
     return len(exported)
 
 
-def activate_region(
-    region_id: str,
-    map_image: Path,
-    markers_json: Path,
-    skip_cv: bool = False,
-) -> None:
-    tiles_out = ROOT / "web/public/tiles"
-    if tiles_out.exists():
-        shutil.rmtree(tiles_out)
-    manifest = build_tile_pyramid(
-        source=map_image,
-        out_dir=tiles_out,
-        tile_size=256,
-    )
-    print(
-        f"Activated Leaflet tiles for '{region_id}': "
-        f"{manifest.width}x{manifest.height}, max_zoom={manifest.max_zoom}, "
-        f"tiles={manifest.tile_count}"
-    )
-
-    web_markers = ROOT / "web/public/markers.json"
-    shutil.copy2(markers_json, web_markers)
-    print(f"Copied markers to {web_markers}")
-
-    if not skip_cv:
-        cv_out = ROOT / "assets/cv"
-        saved = save_preprocessed_map(
-            image_path=map_image,
-            out_dir=cv_out,
-            modes=MODES,
-            params=PreprocessParams(),
-        )
-        print(f"Generated CV maps in {cv_out}: {', '.join(p.name for p in saved.values())}")
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Import Wuthering Waves maps and markers into local assets/.",
@@ -433,14 +398,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Comma-separated region IDs (e.g. jinzhou,blackshores) or 'all'",
     )
-    parser.add_argument(
-        "--activate",
-        default=None,
-        help="Region ID to activate in web/public/ and assets/cv/",
-    )
     parser.add_argument("--workers", type=int, default=8, help="Concurrent tile downloads")
     parser.add_argument("--refresh-meta", action="store_true", help="Re-download cached JSONs")
-    parser.add_argument("--skip-cv", action="store_true", help="Skip assets/cv generation on activate")
     return parser
 
 
@@ -584,19 +543,6 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             ),
             encoding="utf-8",
-        )
-
-    active_id = args.activate or (selected[0] if len(selected) == 1 else None)
-    if active_id:
-        if active_id not in by_id:
-            print(f"Cannot activate unknown region '{active_id}'.", file=sys.stderr)
-            return 2
-        print(f"\n=== Activating '{active_id}' ===")
-        activate_region(
-            region_id=active_id,
-            map_image=maps_dir / f"{active_id}.png",
-            markers_json=maps_dir / f"{active_id}_markers.json",
-            skip_cv=args.skip_cv,
         )
 
     return 0

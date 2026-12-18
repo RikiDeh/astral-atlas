@@ -69,7 +69,6 @@ class RegionMeta:
     hud_to_chart: tuple[tuple[float, float], tuple[float, float]] | None = None
     hud_to_chart_t: tuple[float, float] | None = None
     mask_path: str | None = None
-    scene_region: str | None = None
 
     @classmethod
     def from_file(cls, path: Path) -> RegionMeta:
@@ -108,7 +107,6 @@ class RegionMeta:
             hud_to_chart=hud_to_chart,
             hud_to_chart_t=hud_to_chart_t,
             mask_path=mask_path,
-            scene_region=str(data["scene_region"]) if data.get("scene_region") else None,
         )
 
 

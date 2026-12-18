@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tracker.tiles import build_tile_pyramid  # noqa: E402
+from tracker.tiles import TILE_FORMATS, build_tile_pyramid  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -59,6 +59,10 @@ LEGACY_PX_PER_HUD = 1024.0 / 850.0
 
 MASK_SIZE = 256
 MASK_THRESHOLD = 12  # chart background around tiles is pure black (max <= 10)
+
+# Tiles ship as WebP: same look at ~12% of the PNG bytes, and every browser we
+# support decodes it. Override with ``--tile-format png`` when needed.
+TILE_FORMAT = "webp"
 
 # Ordered UI catalog: the exact appsample map list and labels.
 # slug -> (mid, kind)
@@ -282,6 +286,7 @@ def build_chart(
     out_dir: Path,
     cache_maps_dir: Path,
     skip_tiles: bool,
+    tile_format: str = TILE_FORMAT,
 ) -> dict[str, Any]:
     chart_meta = json.loads((CHARTS / f"{slug}_meta.json").read_text(encoding="utf-8"))
     width = int(chart_meta["width"])
@@ -343,6 +348,7 @@ def build_chart(
             tile_dir,
             tile_size=256,
             manifest_path=tile_dir / "tiles.json",
+            image_format=tile_format,
         )
         max_zoom = pyramid.max_zoom
         tile_count = pyramid.tile_count
@@ -366,7 +372,6 @@ def build_chart(
         "zoom": int(chart_meta["zoom"]),
         "tile_bounds": chart_meta["tile_bounds"],
         "hud_to_chart": hud_to_chart,
-        "scene_region": reference_region,
         "mask": mask_name,
     }
     (cache_maps_dir / f"{slug}_meta.json").write_text(
@@ -391,7 +396,7 @@ def build_chart(
         "maxZoom": max_zoom,
         "minZoom": 0,
         "tileCount": tile_count,
-        "tilesPath": f"/tiles/{slug}/{{z}}/{{x}}/{{y}}.png",
+        "tilesPath": f"/tiles/{slug}/{{z}}/{{x}}/{{y}}.{tile_format}",
         "markersPath": f"/markers/{slug}.json",
         "markerCount": len(marker_rows),
         "members": [{"region": slug, "offsetX": 0, "offsetY": 0}],
@@ -437,6 +442,12 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-tiles",
         action="store_true",
         help="Refresh markers, catalog and tracker metas without rebuilding tiles",
+    )
+    parser.add_argument(
+        "--tile-format",
+        choices=sorted(TILE_FORMATS),
+        default=TILE_FORMAT,
+        help=f"Tile image format (default: {TILE_FORMAT})",
     )
     args = parser.parse_args(argv)
 
@@ -494,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=out_dir,
             cache_maps_dir=cache_maps_dir,
             skip_tiles=args.skip_tiles,
+            tile_format=args.tile_format,
         )
 
     index_path = out_dir / "regions.json"

@@ -1,24 +1,9 @@
 import type {
   HudToChart,
-  MapManifest,
   MapMarker,
   MapRegion,
   RegionMember,
 } from "./types";
-
-export const FALLBACK_MANIFEST: MapManifest = {
-  width: 1920,
-  height: 1080,
-  tileSize: 256,
-  minZoom: 0,
-  maxZoom: 3,
-  tileCount: 0,
-};
-
-export interface ManifestLoad {
-  manifest: MapManifest;
-  available: boolean;
-}
 
 export type MarkerSource = string;
 
@@ -32,40 +17,6 @@ function positiveNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
     : null;
-}
-
-export async function loadManifest(): Promise<ManifestLoad> {
-  try {
-    const response = await fetch("/tiles/tiles.json", { cache: "no-store" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = (await response.json()) as Record<string, unknown>;
-    const width = positiveNumber(data.width);
-    const height = positiveNumber(data.height);
-    const maxZoom =
-      typeof data.max_zoom === "number" && Number.isInteger(data.max_zoom)
-        ? data.max_zoom
-        : null;
-    if (width === null || height === null || maxZoom === null) {
-      throw new Error("invalid tiles.json");
-    }
-    return {
-      available: true,
-      manifest: {
-        width,
-        height,
-        tileSize:
-          typeof data.tile_size === "number" && data.tile_size > 0
-            ? data.tile_size
-            : 256,
-        minZoom: 0,
-        maxZoom,
-        tileCount:
-          typeof data.tile_count === "number" ? data.tile_count : 0,
-      },
-    };
-  } catch {
-    return { manifest: FALLBACK_MANIFEST, available: false };
-  }
 }
 
 function sanitizeMarker(
@@ -120,26 +71,6 @@ async function fetchMarkers(path: string): Promise<MapMarker[] | null> {
   } catch {
     return null;
   }
-}
-
-/**
- * User-provided markers win; the bundled example keeps the UI populated on a
- * fresh checkout. Copy ``markers.example.json`` to ``markers.json`` to edit.
- */
-export async function loadMarkers(): Promise<MarkersLoad> {
-  const primary = await fetchMarkers("/markers.json");
-  if (primary !== null) {
-    return { markers: primary, available: true, source: "markers.json" };
-  }
-  const example = await fetchMarkers("/markers.example.json");
-  if (example !== null) {
-    return {
-      markers: example,
-      available: true,
-      source: "markers.example.json",
-    };
-  }
-  return { markers: [], available: false, source: "none" };
 }
 
 function finiteNumber(value: unknown): number | null {
@@ -228,7 +159,7 @@ function sanitizeRegion(value: unknown): MapRegion | null {
     tilesPath:
       typeof record.tilesPath === "string" && record.tilesPath
         ? record.tilesPath
-        : `/tiles/${region}/{z}/{x}/{y}.png`,
+        : `/tiles/${region}/{z}/{x}/{y}.webp`,
     markersPath:
       typeof record.markersPath === "string" && record.markersPath
         ? record.markersPath

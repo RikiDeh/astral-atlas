@@ -66,14 +66,16 @@ python scripts/match_probe.py --scale 1.64 --debug-out /tmp/match.png
 ## Live map berbasis koordinat (mode utama)
 
 Mode ini membaca teks koordinat `X,Y,Z` di kiri-bawah HUD (passive OCR) lalu
-memetakannya ke peta region Kuro yang bersih. Dot menempel di posisi asli,
+memetakannya ke chart appsample yang bersih. Dot menempel di posisi asli,
 bukan di screenshot. Tidak ada memory reading, DLL injection, atau input
 automation.
 
 ```bash
-# 1. Ambil aset peta + marker Kuro (sekali; masuk assets/ yang git-ignored)
-python scripts/import_kuro_assets.py --region all --workers 12
-python scripts/build_web_regions.py --all
+# 1. Ambil aset (sekali; semuanya masuk folder git-ignored)
+python scripts/import_kuro_assets.py --region all --workers 12   # ikon marker
+python scripts/import_appsample.py                              # decode marker bundle
+python scripts/fetch_appsample_tiles.py                         # tile chart appsample
+python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
 
 # 2. Ambil model OCR koordinat 1 MB (sekali; GPL-3.0, tidak di-commit)
 python scripts/fetch_ctc_model.py
@@ -101,18 +103,17 @@ tetap jalan saat pindah workspace.
   Frostlands Surface). Tracker mengirim semua kandidat (`matches`) dan UI hanya
   berpindah peta otomatis bila koordinat cocok ke **satu** region; bila beberapa
   layered map berbagi koordinat, peta pilihanmu yang dipertahankan.
-  Detektor palet minimap (`--scene`) bersifat opsional dan mati secara default;
-  `--frame 906` memaksa scene Lahai.
+  Untuk memaksa satu frame lewat CLI, pakai `--frame 906` (Lahai).
 - Peta mengikuti daftar appsample (Huanglong, Tethys' Deep, Rinascita, ...,
   Simulacrum Nexus) dengan marker dan ikon appsample.
-- Proyeksi HUD memakai affine per peta; untuk scene yang punya data kalibrasi
-  IMAO (`scene-calibrations.json`: Tethys, Dimmr, Lahai, Vault, Simulacrum),
-  skala hasil kalibrasi in-game dipakai menggantikan konstanta `1024/850`.
+- Proyeksi HUD memakai affine per chart appsample; untuk chart yang punya data
+  kalibrasi IMAO (`scene-calibrations.json`: Tethys, Dimmr, Lahai, Vault,
+  Simulacrum), skala hasil kalibrasi in-game dilipat ke affine itu.
 - Tombol peta: **Fit map** dan **Center me** (plus zoom), pemilih peta
   berkelompok, panel marker memakai istilah *found* yang konsisten, dan dot
   pemain didesain ulang (bead + reticle + pulse).
-- Panel Signal menampilkan **East/South persis seperti HUD**; posisi dot tetap
-  dihitung dengan proyeksi tile Kuro.
+- Panel Signal menampilkan **East/South persis seperti HUD**; posisi dot
+  dihitung dari affine HUD→chart di `regions.json`.
 - Troubleshooting lengkap: `docs/SETUP.md` bagian **Live map koordinat**.
 
 ## Struktur Project
@@ -133,19 +134,28 @@ wuwa-live-map/
 │   └── tiles.py            # Leaflet tile pyramid generator
 ├── tests/                  # Offline unit, synthetic CV, real-data regression
 └── web/                    # React + TypeScript + Leaflet map UI
-    ├── public/tiles/       # Generated map tiles (git-ignored)
-    ├── public/markers.example.json
+    ├── public/tiles/       # Generated chart tiles (git-ignored)
+    ├── public/markers/     # Per-chart marker lists (git-ignored)
     └── src/                # App, map canvas, marker index, telemetry
 ```
 
 ## Marker Data
-UI membaca `web/public/markers.json` (git-ignored). Jika belum ada, UI memakai `web/public/markers.example.json` sebagai demo.
+UI membaca katalog chart dari `web/public/regions.json`; tiap chart punya daftar
+marker sendiri di `web/public/markers/<slug>.json` (ikon dari `/icons/`). Ketiganya
+di-generate oleh `scripts/build_web_regions.py` dari cache appsample yang
+git-ignored:
 
 ```bash
-cp web/public/markers.example.json web/public/markers.json
+python scripts/build_web_regions.py --all
 ```
 
-Format: array of `{ "id", "name", "category", "x", "y", "description"? }` dengan `x`/`y` dalam piksel peta asli (origin kiri-atas). Marker juga boleh dibungkus `{ "markers": [...] }`. Status collected disimpan di browser (`localStorage`), tidak dikirim ke tracker.
+Format marker: array of `{ "id", "name", "category", "group", "type", "x", "y", "description", "icon" }`
+dengan `x`/`y` dalam piksel chart asli (origin kiri-atas). Status collected
+disimpan di browser (`localStorage`), tidak dikirim ke tracker.
+
+Tile chart disimpan sebagai WebP (`/tiles/<slug>/{z}/{x}/{y}.webp`) supaya
+ukuran katalog 15 peta turun dari ~438 MB (PNG) ke ~98 MB. Pakai
+`--tile-format png` bila butuh PNG.
 
 ## Quality
 ```bash
@@ -155,6 +165,6 @@ cd web && npm run build          # TypeScript + Vite production build
 ```
 
 ## Catatan Aset & Keamanan
-- Gambar peta, tile hasil generate, screenshot, `markers.json`, dan `config.json` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan gambar peta secara lokal.
+- Gambar peta, tile hasil generate, marker, ikon, `regions.json`, dan `config.json` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan aset secara lokal.
 - Tracker hanya membaca piksel layar lewat API OS; tidak membuka proses game, tidak membaca memori, dan tidak mengirim input.
 - Proyek ini tidak berafiliasi dengan Kuro Games. Semua aset game adalah hak cipta pemiliknya.

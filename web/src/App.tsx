@@ -10,11 +10,8 @@ import { useTrackerSocket } from "./hooks/useTrackerSocket";
 import { categoryColor, defaultWsUrl } from "./lib/mapCoords";
 import { loadAllDotOffsets, saveDotOffset } from "./lib/dotOffset";
 import {
-  loadManifest,
-  loadMarkers,
   loadRegionMarkers,
   loadRegions,
-  type ManifestLoad,
   type MarkersLoad,
 } from "./lib/mapData";
 import type {
@@ -107,9 +104,13 @@ function resolveWsUrl(): string {
   return defaultWsUrl();
 }
 
-function BootScreen() {
+function BootScreen({ failed = false }: { failed?: boolean }) {
   return (
-    <div className="boot" role="status" aria-label="Opening the atlas">
+    <div
+      className="boot"
+      role="status"
+      aria-label={failed ? "Atlas unavailable" : "Opening the atlas"}
+    >
       <div className="boot__ring" aria-hidden="true">
         <span />
         <span />
@@ -118,13 +119,19 @@ function BootScreen() {
       <h1 className="boot__title">
         Astral <em>Atlas</em>
       </h1>
-      <p className="boot__hint">Opening the atlas…</p>
+      {failed ? (
+        <p className="boot__hint">
+          Chart catalog missing. Build it, then reload:{" "}
+          <code>python scripts/build_web_regions.py --all</code>
+        </p>
+      ) : (
+        <p className="boot__hint">Opening the atlas…</p>
+      )}
     </div>
   );
 }
 
 export default function App() {
-  const [manifestLoad, setManifestLoad] = useState<ManifestLoad | null>(null);
   const [markersLoad, setMarkersLoad] = useState<{
     regionId: string | null;
     load: MarkersLoad;
@@ -219,15 +226,7 @@ export default function App() {
         );
         return;
       }
-      // Legacy single-map fallback (no regions.json).
-      void loadManifest().then((load) => {
-        if (cancelled) return;
-        setManifestLoad(load);
-        if (!load.available) setTileWarning(true);
-      });
-      void loadMarkers().then((load) => {
-        if (!cancelled) setMarkersLoad({ regionId: null, load });
-      });
+      setTileWarning(true);
     });
     return () => {
       cancelled = true;
@@ -280,10 +279,8 @@ export default function App() {
   // Ignore the previous map's marker index for the frame before the new one
   // arrives; otherwise combined-map switches briefly show misplaced markers.
   const activeMarkersLoad =
-    markersLoad !== null &&
-    (activeRegion !== null
-      ? markersLoad.regionId === activeRegion.region
-      : markersLoad.regionId === null)
+    markersLoad !== null && activeRegion !== null &&
+    markersLoad.regionId === activeRegion.region
       ? markersLoad.load
       : null;
   const markers = activeMarkersLoad?.markers ?? [];
@@ -427,48 +424,27 @@ export default function App() {
   // Derive the active manifest synchronously from the selected region so a map
   // switch never mounts the new tile URL with the previous region's bounds
   // (that race requested phantom edge tiles and lit the missing-pyramid toast).
-  const manifest =
-    activeRegion !== null
-      ? {
-          width: activeRegion.width,
-          height: activeRegion.height,
-          tileSize: 256,
-          minZoom: 0,
-          maxZoom: activeRegion.maxZoom,
-          tileCount: activeRegion.tileCount,
-        }
-      : manifestLoad?.manifest ?? null;
-  if (manifest === null) return <BootScreen />;
-  const manifestAvailable =
-    activeRegion !== null || (manifestLoad?.available ?? false);
+  if (activeRegion === null) return <BootScreen failed={tileWarning} />;
+  const manifest = {
+    width: activeRegion.width,
+    height: activeRegion.height,
+    tileSize: 256,
+    minZoom: 0,
+    maxZoom: activeRegion.maxZoom,
+    tileCount: activeRegion.tileCount,
+  };
 
   // Plot the dot in the active map's pixel space; null when the fix belongs
   // to another chart (overlapping sub-map coordinates stay visible here).
-  const position =
-    activeRegion !== null
-      ? matchOnMap(activeRegion, payload)
-      : payload !== null && payload.x !== null && payload.y !== null
-        ? { x: payload.x, y: payload.y }
-        : null;
-  const tilesPath = activeRegion?.tilesPath ?? "/tiles/{z}/{x}/{y}.png";
+  const position = matchOnMap(activeRegion, payload);
+  const tilesPath = activeRegion.tilesPath;
   const sourceLabel =
     activeMarkersLoad === null
       ? "Loading index…"
       : activeMarkersLoad.source === "none"
         ? "No marker file"
         : activeMarkersLoad.source;
-  const mapLabel = manifestAvailable
-    ? `${activeRegion?.label ?? activeRegion?.region ?? "Local chart"} · ${
-        manifest.width
-      }×${manifest.height}`
-    : "Chart unavailable";
-
-  const sceneRegion = payload?.scene?.region ?? null;
-  const sceneMapId = sceneRegion === null ? null : mapForSource.get(sceneRegion) ?? sceneRegion;
-  const sceneLabel =
-    sceneMapId === null
-      ? null
-      : regions.find((item) => item.region === sceneMapId)?.label ?? sceneRegion;
+  const mapLabel = `${activeRegion.label} · ${manifest.width}×${manifest.height}`;
 
   return (
     <div
@@ -489,7 +465,7 @@ export default function App() {
 
       <main className="stage">
         <MapCanvas
-          key={activeRegionId ?? "legacy"}
+          key={activeRegionId ?? "chart"}
           width={manifest.width}
           height={manifest.height}
           maxZoom={manifest.maxZoom}
@@ -517,7 +493,6 @@ export default function App() {
             confidence={confidence}
             position={position}
             world={payload?.world ?? null}
-            sceneLabel={sceneLabel}
             receivedAt={payload?.receivedAt ?? null}
             follow={follow}
             onToggleFollow={() => setFollow((value) => !value)}
@@ -598,9 +573,7 @@ export default function App() {
           Drag to pan · Scroll to zoom · Click a marker to inspect
         </span>
         <span className="footerstrip__mid">
-          {manifestAvailable
-            ? `Zoom 0–${manifest.maxZoom} · ${manifest.tileCount} tiles`
-            : "Fallback view · tiles offline"}
+          Zoom 0–{manifest.maxZoom} · {manifest.tileCount} tiles
         </span>
         <span className="footerstrip__legal">Fan-made, non-commercial · assets stay local</span>
       </footer>
