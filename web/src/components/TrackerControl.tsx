@@ -135,10 +135,10 @@ export function TrackerControl({ control }: TrackerControlProps) {
       ) : (
         <div className="tracker-control__manual">
           <p>
-            Kontrol tombol hanya tersedia lewat dev server. Jalankan tracker
-            secara manual:
+            Kontrol tombol butuh aplikasi desktop atau dev server. Jalankan
+            tracker secara manual:
           </p>
-          <code>python scripts/run_coord_tracker.py --backend portal --fps 2</code>
+          <code>python scripts/run_coord_tracker.py --fps 2</code>
         </div>
       )}
 
@@ -147,6 +147,7 @@ export function TrackerControl({ control }: TrackerControlProps) {
           type="button"
           className="tracker-picker"
           onClick={() => void revealPicker()}
+          title="Hanya perlu di Hyprland bila dialog pindah workspace"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="5" width="18" height="14" rx="2" />

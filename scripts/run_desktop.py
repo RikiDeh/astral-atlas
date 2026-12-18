@@ -20,6 +20,7 @@ import argparse
 import contextlib
 import http.server
 import json
+import os
 import socket
 import socketserver
 import sys
@@ -40,12 +41,23 @@ APP_NAME = "Astral Atlas · WuWa Live"
 APP_TITLE = "Astral Atlas"
 
 
+#: Preferred UI port. A stable origin keeps ``localStorage`` (found marks, the
+#: active chart, dot offsets) between launches; the OS picks another port if
+#: this one is taken, so the app still starts when two copies run.
+DEFAULT_UI_PORT = 17500
+
+
 def find_free_port(preferred: int = 0) -> int:
-    """Return a free loopback TCP port (``0`` lets the OS pick one)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", preferred))
-        return int(sock.getsockname()[1])
+    """Return a free loopback TCP port, preferring ``preferred`` when given."""
+    for candidate in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("127.0.0.1", candidate))
+            except OSError:
+                continue
+            return int(sock.getsockname()[1])
+    raise OSError("no free loopback port available")
 
 
 def is_loopback(address: str | None) -> bool:
@@ -137,7 +149,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 self._json(202, control.stop())
                 return True
             # /picker: the portal dialog is drawn by the compositor, not the app.
-            self._json(404, {"ok": False, "reason": "tidak tersedia di aplikasi desktop"})
+            from tracker.control import move_share_picker
+
+            result = move_share_picker()
+            self._json(200 if result.get("ok") else 404, result)
             return True
         self._json(404, {"error": "endpoint tidak dikenal"})
         return True
@@ -224,6 +239,17 @@ def ensure_webkit_available() -> bool:
     return True
 
 
+def default_storage_path() -> Path:
+    """Where the webview keeps cookies/localStorage between launches."""
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / "AstralAtlas"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "AstralAtlas"
+    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "astral-atlas"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="UI server port (0 = any free port)")
@@ -263,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        port = args.port or find_free_port()
+        port = args.port or find_free_port(DEFAULT_UI_PORT)
         server, _thread = serve(
             args.dist, control, args.tracker_port, ui_port=port
         )
@@ -312,7 +338,10 @@ def main(argv: list[str] | None = None) -> int:
         background_color="#041013",
     )
     try:
-        webview.start()
+        # private_mode=False + a stable storage directory is what makes the
+        # "found" marks, the active chart and the dot offsets survive a
+        # restart: pywebview's default private mode disables localStorage.
+        webview.start(private_mode=False, storage_path=str(default_storage_path()))
     except Exception as exc:  # noqa: BLE001 - surface a useful hint
         print(f"error: jendela aplikasi gagal dibuka: {exc}", file=sys.stderr)
         return 1

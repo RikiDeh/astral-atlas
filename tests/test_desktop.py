@@ -127,3 +127,26 @@ def test_loopback_detection(desktop_script) -> None:
     assert desktop_script.is_loopback("127.0.0.1")
     assert desktop_script.is_loopback("::1")
     assert not desktop_script.is_loopback("192.168.1.40")
+
+
+def test_ui_port_prefers_a_stable_default(desktop_script) -> None:
+    # A stable origin is what keeps localStorage between launches.
+    port = desktop_script.find_free_port(desktop_script.DEFAULT_UI_PORT)
+    assert port == desktop_script.DEFAULT_UI_PORT
+    # A busy preferred port must not crash the app; it falls back to any port.
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(1)
+        taken = int(busy.getsockname()[1])
+        fallback = desktop_script.find_free_port(taken)
+        assert fallback != taken
+        assert fallback > 0
+
+
+def test_storage_path_is_per_user(desktop_script) -> None:
+    path = desktop_script.default_storage_path()
+    assert path.is_absolute()
+    assert "astral" in str(path).lower() or "Astral" in str(path)

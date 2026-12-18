@@ -55,6 +55,92 @@ def _looks_like_status(line: str) -> bool:
     return line.startswith("[") and "] " in line[:12]
 
 
+def _hyprctl(args: list[str], timeout: float = 3.0) -> tuple[bool, str, str]:
+    import shutil
+    import subprocess
+
+    binary = shutil.which("hyprctl")
+    if not binary:
+        return False, "", ""
+    try:
+        result = subprocess.run(
+            [binary, *args], capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "", ""
+    return result.returncode == 0, result.stdout, result.stderr
+
+
+def _hyprctl_json(args: list[str]) -> object | None:
+    ok, stdout, _stderr = _hyprctl([*args, "-j"])
+    if not ok:
+        return None
+    import json
+
+    try:
+        return json.loads(stdout)
+    except ValueError:
+        return None
+
+
+def move_share_picker() -> dict[str, object]:
+    """Move the xdg-desktop-portal share dialog onto the active workspace.
+
+    The portal draws its own window; on Hyprland it can land on another
+    workspace, which looks like the tracker did nothing. Mirrors the dev
+    server's helper so the button works in the desktop app too.
+    """
+    if not sys.platform.startswith("linux"):
+        return {"ok": False, "reason": "hanya tersedia di Linux"}
+    clients = _hyprctl_json(["clients"])
+    if not isinstance(clients, list):
+        return {"ok": False, "reason": "hyprctl tidak tersedia"}
+    picker = next(
+        (
+            client
+            for client in clients
+            if isinstance(client, dict)
+            and "share-picker" in str(client.get("class", ""))
+        ),
+        None,
+    )
+    if picker is None:
+        return {"ok": False, "reason": "dialog pemilih window belum terbuka"}
+    workspace = _hyprctl_json(["activeworkspace"])
+    workspace_id = workspace.get("id") if isinstance(workspace, dict) else None
+    if not isinstance(workspace_id, (int, float)):
+        return {"ok": False, "reason": "workspace aktif tidak diketahui"}
+
+    # Hyprland 0.5x with Lua config accepts ``hl.dsp.*`` dispatchers.
+    ok, _out, _err = _hyprctl(
+        ["dispatch", f'hl.dsp.window.move({{class="hyprland-share-picker", workspace={int(workspace_id)}}})']
+    )
+    if ok:
+        return {"ok": True}
+    address = picker.get("address", "")
+    ok, _out, _err = _hyprctl(
+        ["dispatch", f"movetoworkspacesilent {int(workspace_id)},address:{address}"]
+    )
+    if ok:
+        return {"ok": True}
+    return {"ok": False, "reason": "gagal memindahkan dialog"}
+
+
+def reveal_share_picker(tries: int = 40, interval: float = 0.7) -> None:
+    """Poll for the portal dialog right after a start, then bring it forward."""
+    if not sys.platform.startswith("linux"):
+        return
+
+    def loop() -> None:
+        for _ in range(tries):
+            result = move_share_picker()
+            if result.get("ok") or result.get("reason") == "hyprctl tidak tersedia":
+                return
+            time.sleep(interval)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
 class TrackerControl:
     """Owns one tracker child process and reports its phase."""
 
@@ -187,6 +273,7 @@ class TrackerControl:
             threading.Thread(
                 target=self._watch, args=(child,), daemon=True
             ).start()
+            reveal_share_picker()
             return {"ok": True}
 
     def _watch(self, child: subprocess.Popen[bytes]) -> None:

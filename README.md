@@ -10,7 +10,7 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 ## Status
 - **Phase 0–4:** selesai — capture pasif, kalibrasi, CV engine, WebSocket bridge, dan web UI Leaflet.
 - **Phase 5 (mode OCR koordinat):** selesai — HUD `X,Y,Z` dibaca model CTC 1 MB, dipetakan ke 15 chart appsample dengan affine terkalibrasi; 15.547 marker + ikon appsample.
-- **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (portal → platform default) sehingga Windows/X11 ikut jalan.
+- **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (portal → platform default) sehingga Windows/X11 ikut jalan. `localStorage` bertahan antar-launch (port UI stabil + storage persisten).
 - **Phase 7 (berikutnya):** uji live lintas platform (Windows/X11), overlay always-on-top, dan paket installer.
 
 **Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
@@ -36,10 +36,10 @@ cd web && npm install && npm run build && cd ..
 python scripts/run_desktop.py
 ```
 
-`run_desktop.py` menyajikan `web/dist` di `127.0.0.1` (port acak) lalu membuka
-jendela native: WebKitGTK di Linux, WebView2 di Windows, WKWebView di macOS.
-Tombol **Start tracker** di panel *Capture process* langsung menyalakan tracker;
-tidak perlu terminal kedua.
+`run_desktop.py` menyajikan `web/dist` di `127.0.0.1` (port tetap 17500) lalu
+membuka jendela native: WebKitGTK di Linux, WebView2 di Windows, WKWebView di
+macOS. Tombol **Start tracker** di panel *Capture process* langsung menyalakan
+tracker; tidak perlu terminal kedua.
 
 - Linux butuh WebKitGTK + PyGObject dari distro (`webkit2gtk-4.1`, `python-gobject`);
   skrip menambahkan `site-packages` sistem ke path kalau venv tidak punya `gi`.

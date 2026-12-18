@@ -400,7 +400,7 @@ sama, aplikasi tidak butuh Vite maupun browser.
 
 | Flag | Default | Keterangan |
 | :--- | :--- | :--- |
-| `--port` | `0` | Port server UI (0 = port bebas acak) |
+| `--port` | `17500` | Port server UI (port tetap supaya `localStorage` bertahan; otomatis pindah bila terpakai) |
 | `--tracker-port` | `8765` | Port WebSocket tracker yang dipakai aplikasi |
 | `--backend` | `auto` | Backend capture untuk tracker (`auto` → portal → default platform) |
 | `--fps` | `2` | Frekuensi update tracker |
@@ -411,6 +411,12 @@ sama, aplikasi tidak butuh Vite maupun browser.
   punya `gi`, skrip menambahkan `site-packages` sistem ke `sys.path`.
 - UI membaca `/app-config.json` (disediakan server desktop) untuk tahu port
   tracker, jadi `--tracker-port` selalu dipakai meski browser punya setelan lama.
+- **Data pengguna bertahan antar-launch:** jendela memakai `private_mode=False`
+  dengan folder data di `~/.local/share/astral-atlas` (Linux),
+  `%LOCALAPPDATA%\AstralAtlas` (Windows), atau
+  `~/Library/Application Support/AstralAtlas` (macOS). Port UI yang stabil
+  menjaga origin tetap sama, jadi marker *found*, peta aktif, dan offset dot
+  tidak hilang saat aplikasi ditutup.
 - Panel *Capture process* tetap menampilkan tombol **Start tracker** /
   **Stop tracker**; di aplikasi desktop keduanya memakai API loopback yang sama
   dengan dev server.
