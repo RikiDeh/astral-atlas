@@ -62,6 +62,44 @@ class GrimBackend(CaptureBackend):
         self._output = None
         self._origin = (0, 0)
 
+    def select_output(self, name: str | None) -> bool:
+        """Retarget capture to monitor ``name`` (``None`` = the focused one).
+
+        Returns ``True`` when the target changed, so callers can rebind
+        anything that depends on the monitor's resolution.
+        """
+        monitors = self._hyprland_monitors()
+        target = None
+        if name:
+            target = next(
+                (monitor for monitor in monitors if monitor.get("name") == name),
+                None,
+            )
+        if target is None:
+            target = next((monitor for monitor in monitors if monitor.get("focused")), None)
+        if target is None:
+            return False
+        new_name = target.get("name")
+        if not isinstance(new_name, str) or not new_name:
+            return False
+        new_origin = (int(target.get("x", 0)), int(target.get("y", 0)))
+        width = int(target.get("width", 0) or 0)
+        height = int(target.get("height", 0) or 0)
+        new_size = Size(width, height) if width > 0 and height > 0 else None
+        if (
+            new_name == self._output
+            and new_origin == self._origin
+            and (new_size is None or new_size == self._screen_size)
+        ):
+            return False
+        self._output = new_name
+        self._origin = new_origin
+        self._screen_size = new_size
+        # Keep the explicit request in sync so a later start() does not snap
+        # back to the focused monitor.
+        self.requested_output = new_name
+        return True
+
     def _hyprland_monitors(self) -> list[dict]:
         hyprctl = shutil.which("hyprctl")
         if not hyprctl or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):

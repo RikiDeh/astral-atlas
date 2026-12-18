@@ -553,6 +553,12 @@ Penghemat utama: `cv2.setNumThreads(1)` (default OpenCV mengikuti jumlah core:
 saat bacaan jelas), dan crop band HUD di pipeline portal (`videocrop` sebelum
 `videoconvert`: helper 4% → 0.2% satu core, pipe 22 MB/s → ~0.2 MB/s).
 
+**Multi-monitor (Hyprland):** tracker menanyakan `hyprctl` monitor mana yang
+menampilkan window game (cache 1 detik) lalu mengarahkan `grim` ke monitor itu,
+jadi game di monitor kedua tetap terbaca walau fokus ada di monitor lain. Saat
+game pindah workspace (tidak tampil di monitor mana pun) grab dilewati dan dot
+ditahan di posisi terakhir.
+
 **Kenapa portal opt-in:** begitu sesi screencast terbuka, Hyprland menyalin
 window game 2560×1440×4 byte ke buffer `wl_shm` di CPU (~880 MB/s di 60 Hz,
 ~2 GB/s di 144 Hz) — bahkan tanpa satu pun grab dari kita. Itu yang membuat
@@ -604,6 +610,7 @@ beberapa KB per sesi).
 | UI belum dibangun | `cd web && npm install && npm run build`, lalu ulangi `python scripts/run_desktop.py` |
 | Ingin pakai browser saja | `python scripts/run_desktop.py --headless` lalu buka URL yang dicetak |
 | Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |
+| Game di monitor kedua, tracker `SEARCHING` | Sudah ditangani: visibility gate membaca monitor tempat game tampil dan `grim` diarahkan ke sana (`--output`), termasuk saat resolusinya beda (box OCR ikut disesuaikan). |
 | Video fullscreen stutter saat tracker jalan | Kamu memakai `--backend portal` di Hyprland: sesi screencast menyalin window di CPU. Pakai default (`grim`) atau taruh game di monitor lain. |
 | `portal did not respond` / DBus NoReply | Portal Hyprland macet; `systemctl --user restart xdg-desktop-portal-hyprland` lalu ulangi. |
 

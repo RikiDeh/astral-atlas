@@ -50,7 +50,11 @@ from tracker.coordinates import (  # noqa: E402
 from tracker.ctc import CtcReader, resolve_model_path  # noqa: E402
 from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
 from tracker.geometry import Region  # noqa: E402
-from tracker.ocr import CoordinateReader  # noqa: E402
+from tracker.ocr import (  # noqa: E402
+    TIGHT_FRACTION,
+    WIDE_FRACTION,
+    CoordinateReader,
+)
 from tracker.server import ServerError, TrackerServer  # noqa: E402
 from tracker.visibility import game_visible  # noqa: E402
 
@@ -58,8 +62,6 @@ from tracker.visibility import game_visible  # noqa: E402
 # bottom-left corner; the date/time follows it. Both are scaled with the window.
 BAND_Y = (1030, 1080)
 BAND_X1 = 440
-TIGHT_FRACTION = 0.11  # ends just after X,Y (keeps the leading minus)
-WIDE_FRACTION = 0.19  # includes the date (magnitudes only)
 
 REFERENCE_SIZE = (1920, 1080)
 
@@ -339,7 +341,8 @@ async def run(args: argparse.Namespace) -> int:
                 source stopped delivering frames, ``hidden`` means the game
                 window is not on screen so there is nothing to read.
                 """
-                nonlocal last_sequence, last_fresh_at
+                nonlocal last_sequence, last_fresh_at, band_region, band_origin
+                nonlocal size, reader, reader_box
                 if image is not None:
                     return band, False, False
                 # Screen capture only sees what is on screen. While the game is
@@ -351,6 +354,19 @@ async def run(args: argparse.Namespace) -> int:
                     visibility = game_visible()
                     if visibility.visible is False:
                         return None, False, True
+                    # Multi-monitor: grim captures the focused monitor, so point
+                    # it at the one showing the game (and follow its resolution).
+                    if (
+                        visibility.monitor
+                        and hasattr(backend, "select_output")
+                        and backend.select_output(visibility.monitor)
+                    ):
+                        new_size = backend.screen_size()
+                        size = (new_size.width, new_size.height)
+                        band_region = band_region_for(size)
+                        band_origin = (0, band_region.y)
+                        reader.set_frame_size(size)
+                        reader_box = getattr(reader, "_box", None)
                 captured = backend.grab(band_region)
                 sequence = getattr(captured, "sequence", None)
                 if sequence is not None:

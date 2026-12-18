@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tracker import visibility as vis
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    """Each test starts (and ends) with an empty visibility cache."""
+    vis.clear_cache()
+    yield
+    vis.clear_cache()
 
 
 def _hyprctl_stub(monitors, clients):
@@ -120,3 +130,43 @@ def test_game_visible_parses_real_hyprctl_shape(monkeypatch) -> None:
     )
     monkeypatch.setattr(vis, "_hyprctl", _hyprctl_stub(payload, clients))
     assert vis.game_visible().visible is True
+
+
+def test_monitor_name_is_reported(monkeypatch) -> None:
+    monkeypatch.setattr(
+        vis,
+        "_hyprctl",
+        _hyprctl_stub(
+            monitors=[
+                {"id": 0, "name": "eDP-1", "activeWorkspace": {"id": 1}},
+                {"id": 1, "name": "HDMI-A-1", "activeWorkspace": {"id": 3}},
+            ],
+            clients=[
+                {"class": "steam_app_3513350", "workspace": {"id": 3}, "monitor": 1},
+            ],
+        ),
+    )
+    result = vis.game_visible()
+    assert result.visible is True
+    assert result.monitor == "HDMI-A-1"
+
+
+def test_visibility_query_is_cached(monkeypatch) -> None:
+    calls = {"n": 0}
+
+    def counting(args, timeout=vis.QUERY_TIMEOUT):
+        calls["n"] += 1
+        if args == ["monitors"]:
+            return [{"id": 1, "name": "HDMI-A-1", "activeWorkspace": {"id": 3}}]
+        return [{"class": "steam_app_3513350", "workspace": {"id": 3}, "monitor": 1}]
+
+    monkeypatch.setattr(vis, "_hyprctl", counting)
+    assert vis.game_visible().visible is True
+    first = calls["n"]
+    for _ in range(5):
+        vis.game_visible()
+    # Cached: no further hyprctl spawns inside the cache window.
+    assert calls["n"] == first
+    # Bypassing the cache queries again.
+    vis.game_visible(use_cache=False)
+    assert calls["n"] > first

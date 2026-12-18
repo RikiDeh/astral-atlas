@@ -36,6 +36,12 @@ MAX_ABS_WORLD = 20_000.0
 PAD_RATIO = 1.0 / 6.0
 MIN_PAD = 4
 
+#: Crop widths as a fraction of the captured frame width, shared with the
+#: tracker script: tight ends just after X,Y (keeps the leading minus), wide
+#: includes the date/time (reliable magnitudes).
+TIGHT_FRACTION = 0.11
+WIDE_FRACTION = 0.19
+
 
 @dataclass(frozen=True)
 class BandRead:
@@ -100,6 +106,24 @@ class CoordinateReader:
         """Run one throwaway recognition so the first real frame isn't cold."""
         blank = np.full((50, max(self._tight_px, 64)), 24, dtype=np.uint8)
         self._recognize(cv2.cvtColor(blank, cv2.COLOR_GRAY2BGR))
+
+    def set_frame_size(self, frame_size: tuple[int, int]) -> bool:
+        """Rebind the crop widths for a new capture surface size.
+
+        The RapidOCR fallback derives its crops from the frame width; on a
+        multi-monitor setup the captured resolution can change. Returns ``True``
+        when the crops changed.
+        """
+        width = int(frame_size[0])
+        if width <= 0:
+            return False
+        tight_px = max(1, int(TIGHT_FRACTION * width))
+        wide_px = max(tight_px + 1, int(WIDE_FRACTION * width))
+        if tight_px == self._tight_px and wide_px == self._wide_px:
+            return False
+        self._tight_px = tight_px
+        self._wide_px = wide_px
+        return True
 
     def read(
         self, band_bgr: np.ndarray, origin: tuple[int, int] = (0, 0)

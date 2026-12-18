@@ -194,3 +194,14 @@ def test_read_keeps_the_x_sign_across_channels() -> None:
     assert read.coord.x == -6996
     assert read.coord.y == -733
     assert read.coord.z == -231
+
+
+def test_set_frame_size_rebinds_the_readout_box() -> None:
+    """A monitor change alters the box; the reader must follow it."""
+    if not DEFAULT_MODEL.is_file():
+        pytest.skip("CTC model not downloaded")
+    reader = CtcReader(DEFAULT_MODEL, (1920, 1080))
+    assert reader._box == readout_box((1920, 1080))
+    assert reader.set_frame_size((2560, 1440)) is True
+    assert reader._box == readout_box((2560, 1440))
+    assert reader.set_frame_size((2560, 1440)) is False

@@ -31,6 +31,8 @@ class Visibility:
 
     visible: bool | None
     reason: str = ""
+    #: Name of the monitor showing the game (Hyprland, e.g. ``HDMI-A-1``).
+    monitor: str = ""
 
     def __bool__(self) -> bool:  # ``None`` means "unknown" -> treat as visible
         return self.visible is not False
@@ -58,24 +60,59 @@ def _hyprctl(args: list[str], timeout: float = QUERY_TIMEOUT) -> object | None:
         return None
 
 
+#: Visibility is polled every tracker frame; the compositor does not change
+#: workspaces faster than a second, so a short cache keeps the two hyprctl
+#: spawns (~9 ms each) out of the hot loop.
+CACHE_SECONDS = 1.0
+_cache: dict[str, object] = {"at": -1e9, "value": None}
+
+
+def clear_cache() -> None:
+    """Drop the cached query (tests, or after a monitor change)."""
+    _cache["at"] = -1e9
+    _cache["value"] = None
+
+
 def game_visible(
     classes: tuple[str, ...] = DEFAULT_GAME_CLASSES,
     timeout: float = QUERY_TIMEOUT,
+    *,
+    use_cache: bool = True,
 ) -> Visibility:
     """Whether a game window sits on an on-screen workspace (Hyprland)."""
+    import time
+
+    now = time.monotonic()
+    if use_cache and now - float(_cache["at"]) < CACHE_SECONDS:
+        cached = _cache["value"]
+        if isinstance(cached, Visibility):
+            return cached
+
+    result = _query(classes, timeout)
+    _cache["at"] = now
+    _cache["value"] = result
+    return result
+
+
+def _query(classes: tuple[str, ...], timeout: float) -> Visibility:
     monitors = _hyprctl(["monitors"], timeout)
     clients = _hyprctl(["clients"], timeout)
     if not isinstance(monitors, list) or not isinstance(clients, list):
         return Visibility(None, "no hyprland")
     active: dict[int, int] = {}
+    monitor_names: dict[int, str] = {}
     for monitor in monitors:
         if not isinstance(monitor, dict):
             continue
         workspace = monitor.get("activeWorkspace") or {}
         monitor_id = monitor.get("id")
         workspace_id = workspace.get("id")
-        if isinstance(monitor_id, int) and isinstance(workspace_id, int):
-            active[monitor_id] = workspace_id
+        name = monitor.get("name")
+        if isinstance(monitor_id, int):
+            if isinstance(name, str) and name:
+                monitor_names[monitor_id] = name
+            if isinstance(workspace_id, int):
+                active[monitor_id] = workspace_id
     if not active:
         return Visibility(None, "no active workspace")
 
@@ -90,5 +127,9 @@ def game_visible(
         workspace_id = (client.get("workspace") or {}).get("id")
         monitor_id = client.get("monitor")
         if isinstance(monitor_id, int) and active.get(monitor_id) == workspace_id:
-            return Visibility(True, f"{name} on workspace {workspace_id}")
+            return Visibility(
+                True,
+                f"{name} on workspace {workspace_id}",
+                monitor_names.get(monitor_id, ""),
+            )
     return Visibility(False, "game not on an active workspace")

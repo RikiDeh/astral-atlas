@@ -122,3 +122,37 @@ def test_grim_command_builder() -> None:
 def test_mss_note_mentions_platform() -> None:
     assert isinstance(MssBackend.platform_note(), str)
     assert MssBackend.platform_note()
+
+
+def test_grim_select_output_retargets_monitor() -> None:
+    backend = GrimBackend()
+    monitors = [
+        {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "focused": True},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "width": 2560, "height": 1440, "focused": False},
+    ]
+    backend._hyprland_monitors = lambda: monitors  # type: ignore[method-assign]
+    backend._output = "eDP-1"
+    backend._origin = (0, 0)
+    backend._screen_size = Size(1920, 1080)
+
+    # Moving to the other monitor reports a change and updates origin/size.
+    assert backend.select_output("HDMI-A-1") is True
+    assert backend.output == "HDMI-A-1"
+    assert backend._origin == (1920, 0)
+    assert backend.screen_size() == Size(2560, 1440)
+    # Selecting the same monitor again is a no-op.
+    assert backend.select_output("HDMI-A-1") is False
+
+
+def test_grim_select_output_falls_back_to_focused() -> None:
+    backend = GrimBackend()
+    monitors = [
+        {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "focused": False},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "width": 2560, "height": 1440, "focused": True},
+    ]
+    backend._hyprland_monitors = lambda: monitors  # type: ignore[method-assign]
+    backend._output = None
+    backend._origin = (0, 0)
+    assert backend.select_output(None) is True
+    assert backend.output == "HDMI-A-1"
+    assert backend._origin == (1920, 0)

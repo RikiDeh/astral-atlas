@@ -239,6 +239,20 @@ class CtcReader:
     def warmup(self) -> None:
         self._session.run(None, {self._input: self._blank})
 
+    def set_frame_size(self, frame_size: tuple[int, int]) -> bool:
+        """Rebind the readout box for a new capture surface size.
+
+        Multi-monitor setups can capture a different resolution when the game
+        moves to another monitor; the box is derived from the frame size, so it
+        must follow. Returns ``True`` when the box changed.
+        """
+        size = (int(frame_size[0]), int(frame_size[1]))
+        if size == self._frame_size:
+            return False
+        self._frame_size = size
+        self._box = readout_box(size)
+        return True
+
     def _run(self, bgr: np.ndarray) -> np.ndarray:
         tensor = np.empty((1, 3, INPUT_HEIGHT, INPUT_WIDTH), dtype=np.float32)
         tensor[0, 0] = bgr[:, :, 2] * (1.0 / 255.0)
