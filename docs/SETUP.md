@@ -542,11 +542,19 @@ Opsi penting:
 | OCR CTC per frame | ~4 ms CPU (1 thread OpenCV, early-exit 2 crop) |
 | Frame HUD identik (diam/menu) | 0 ms — OCR dilewati (frame-diff skip) |
 | `resolve_matches` per frame | <0.01 ms |
+| Pipeline portal (window capture) | dibatasi 5 fps (`videorate drop-only=true`) sebelum `videoconvert`; 60 fps → 5 fps = konversi & salin frame turun 12× |
+| Animasi UI saat jendela tidak fokus | dijeda (`animation-play-state: paused`) |
 | Server UI desktop idle | ~0.2 ms per 3 s |
 
-Dua penghemat utama: `cv2.setNumThreads(1)` (default OpenCV mengikuti jumlah
-core: 161 ms → 37 ms CPU di mesin 16 core) dan early-exit voting CTC (20
-inferensi → 2 inferensi saat bacaan sudah jelas).
+Tiga penghemat utama: `cv2.setNumThreads(1)` (default OpenCV mengikuti jumlah
+core: 161 ms → 37 ms CPU di mesin 16 core), early-exit voting CTC (20
+inferensi → 2 inferensi saat bacaan sudah jelas), dan batas fps pipeline portal
+(copy frame di helper 5% → 0.5% satu core di 1080p60; tidak ada pemrosesan di
+60–144 fps lagi).
+
+Catatan penting soal disk: capture portal berjalan lewat shared memory dan pipe
+stdout, **bukan file** — tracker tidak menulis frame ke SSD (hanya token portal
+~100 byte dan log beberapa KB per sesi).
 
 ### Cara membaca koordinat
 

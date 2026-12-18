@@ -6,10 +6,12 @@ import pytest
 
 from tracker.capture.portal_backend import PortalBackend, default_token_file
 from tracker.capture.portal_protocol import (
+    DEFAULT_CAPTURE_FPS,
     HEADER_SIZE,
     crop_bgr,
     decode_header,
     encode_header,
+    pipeline_description,
 )
 
 
@@ -57,6 +59,24 @@ def test_crop_bgr_rejects_out_of_bounds(crop) -> None:
 def test_default_token_file_honours_xdg(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert default_token_file() == tmp_path / "wuwa-live-map" / "portal.json"
+
+
+def test_portal_pipeline_caps_capture_rate() -> None:
+    """The pipeline must throttle before videoconvert, not convert every frame."""
+    desc = pipeline_description(12, 34)
+    assert f"framerate={DEFAULT_CAPTURE_FPS}/1" in desc
+    assert "videorate drop-only=true" in desc
+    # videorate sits between the source and the (expensive) colour conversion.
+    assert desc.index("pipewiresrc") < desc.index("videorate") < desc.index("videoconvert")
+    assert "format=BGR" in desc
+    assert "drop=true" in desc
+
+
+def test_portal_pipeline_fps_is_configurable() -> None:
+    desc = pipeline_description(1, 2, fps=3)
+    assert "framerate=3/1" in desc
+    with pytest.raises(ValueError, match="fps"):
+        pipeline_description(1, 2, fps=0)
 
 
 def test_portal_backend_availability_is_boolean() -> None:

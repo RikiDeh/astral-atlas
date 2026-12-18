@@ -43,6 +43,7 @@ protocol = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(protocol)
 encode_header = protocol.encode_header
 crop_bgr = protocol.crop_bgr
+pipeline_description = protocol.pipeline_description
 
 PORTAL_BUS = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -167,12 +168,13 @@ class PortalSession:
         return int(fd.take())
 
 
-def build_pipeline(node_id: int, fd: int) -> Gst.Pipeline:
-    pipeline = Gst.parse_launch(
-        f"pipewiresrc fd={fd} path={node_id} do-timestamp=true "
-        "! videoconvert ! video/x-raw,format=BGR "
-        "! appsink name=sink max-buffers=2 drop=true sync=false"
-    )
+def build_pipeline(
+    node_id: int, fd: int, fps: int = protocol.DEFAULT_CAPTURE_FPS
+) -> Gst.Pipeline:
+    # Cap the stream at ``fps`` before the colour conversion: the tracker polls
+    # at ~2 Hz, so converting/copying 60-144 source frames per second was pure
+    # wasted CPU and memory bandwidth.
+    pipeline = Gst.parse_launch(pipeline_description(node_id, fd, fps))
     if not isinstance(pipeline, Gst.Pipeline):  # pragma: no cover - parse failure
         raise RuntimeError("could not create GStreamer pipeline")
     return pipeline
@@ -248,6 +250,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--token-file", type=Path, default=None)
     parser.add_argument("--cursor", action="store_true", help="include the pointer in frames")
+    parser.add_argument(
+        "--fps",
+        type=int,
+        default=protocol.DEFAULT_CAPTURE_FPS,
+        help="Capture rate cap for the pipeline (default: 5)",
+    )
     args = parser.parse_args(argv)
 
     token_path = args.token_file or (
@@ -276,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     log(message=f"Window {width}x{height} terhubung (node {node_id}).")
 
     fd = session_api.open_pipewire(session)
-    pipeline = build_pipeline(node_id, fd)
+    pipeline = build_pipeline(node_id, fd, args.fps)
     frames = FrameState()
 
     appsink = pipeline.get_by_name("sink")

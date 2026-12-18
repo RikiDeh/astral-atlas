@@ -2844,3 +2844,11 @@ time {
     scroll-behavior: auto !important;
   }
 }
+
+/* The window is in the background (the game or a video is in front): pause
+   the decorative animations so WebKitGTK stops repainting clockwork layers. */
+.app--unfocused *,
+.app--unfocused *::before,
+.app--unfocused *::after {
+  animation-play-state: paused !important;
+}

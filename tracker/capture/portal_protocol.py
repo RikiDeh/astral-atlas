@@ -60,3 +60,22 @@ def crop_bgr(
         for row in range(y, y + crop_height)
     ]
     return b"".join(rows), crop_width, crop_height
+
+
+#: Default capture rate for the portal helper. The tracker only polls 1-2 Hz,
+#: so converting/copying every source frame (60-144 Hz) would burn CPU and RAM
+#: bandwidth for nothing. ``videorate drop-only=true`` drops extra frames
+#: *before* videoconvert, keeping the busy work proportional to this rate.
+DEFAULT_CAPTURE_FPS = 5
+
+
+def pipeline_description(node_id: int, fd: int, fps: int = DEFAULT_CAPTURE_FPS) -> str:
+    """GStreamer pipeline for the portal helper, capped at ``fps`` frames/s."""
+    if fps <= 0:
+        raise ValueError(f"fps must be positive, got {fps}")
+    return (
+        f"pipewiresrc fd={fd} path={node_id} do-timestamp=true "
+        f"! videorate drop-only=true ! video/x-raw,framerate={int(fps)}/1 "
+        "! videoconvert ! video/x-raw,format=BGR "
+        "! appsink name=sink max-buffers=2 drop=true sync=false"
+    )

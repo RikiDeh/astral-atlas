@@ -29,9 +29,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -110,18 +108,6 @@ def crop_unchanged(previous: np.ndarray | None, current: np.ndarray) -> bool:
 def capture_is_stale(now_mono: float, last_fresh_at: float) -> bool:
     """Whether the portal source stopped delivering new frames."""
     return now_mono - last_fresh_at > CAPTURE_STALE_SECONDS
-
-
-def grab_full_screen():
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
-        path = Path(handle.name)
-    try:
-        subprocess.run(["grim", str(path)], check=True, capture_output=True)
-        return cv2.imread(str(path))
-    except (subprocess.CalledProcessError, OSError):
-        return None
-    finally:
-        path.unlink(missing_ok=True)
 
 
 def band_from_full(image):

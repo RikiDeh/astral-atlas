@@ -139,6 +139,31 @@ function useDesktopTrackerPort(): number | null {
   return port;
 }
 
+/**
+ * Whether the app window is in the background. Decorative CSS animations
+ * (pulse, reticle spin, breathing dots) are paused while it is not focused:
+ * WebKitGTK keeps repainting those layers, which steals CPU from the game or
+ * a video playing in front of the app.
+ */
+function useWindowFocused(): boolean {
+  const [focused, setFocused] = useState(true);
+  useEffect(() => {
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    const onVisibility = () => setFocused(!document.hidden);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    setFocused(!document.hidden && document.hasFocus());
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  return focused;
+}
+
 function BootScreen({ failed = false }: { failed?: boolean }) {
   return (
     <div
@@ -215,6 +240,7 @@ export default function App() {
 
   const { collected, toggle, clear } = useCollected();
   const desktopPort = useDesktopTrackerPort();
+  const windowFocused = useWindowFocused();
   const wsUrl = useMemo(() => resolveWsUrl(desktopPort), [desktopPort]);
   const { payload, status } = useTrackerSocket(wsUrl);
   const trackerControl = useTrackerControl();
@@ -486,7 +512,7 @@ export default function App() {
     <div
       className={`app ${
         mobilePanel === "none" ? "" : `app--panel-${mobilePanel}`
-      }`}
+      } ${windowFocused ? "" : "app--unfocused"}`}
     >
       <div className="atmosphere" aria-hidden="true" />
 
