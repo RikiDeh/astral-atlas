@@ -113,6 +113,39 @@ def test_read_sample_screenshot() -> None:
     assert result.confidence >= MIN_CONFIDENCE
 
 
+def test_read_stops_early_once_two_crops_agree() -> None:
+    """The vote scan must not pay for every shift when the read is already solid."""
+    if not DEFAULT_MODEL.is_file():
+        pytest.skip("CTC model not downloaded")
+    cv2 = pytest.importorskip("cv2")
+
+    frame = ROOT / "assets" / "sample_screen.png"
+    if not frame.is_file():
+        pytest.skip("sample frame not available")
+    image = cv2.imread(str(frame))
+    assert image is not None
+    height, width = image.shape[:2]
+    y0 = int(1030 * height / 1080)
+    band = image[y0:, : int(440 * width / 1920)]
+
+    reader = CtcReader(DEFAULT_MODEL, (width, height))
+    reader.warmup()
+    runs = {"count": 0}
+    original = reader._run
+
+    def counted(prepared):
+        runs["count"] += 1
+        return original(prepared)
+
+    reader._run = counted
+    read = reader.read(band, (0, y0))
+    assert read.coord is not None
+    assert (round(read.coord.x), round(read.coord.y)) == (-6996, -733)
+    # The full scan is 7 offsets x 4 channel variants = 28 crops; a clear read
+    # settles after the first two agreeing crops.
+    assert runs["count"] <= 8
+
+
 def test_read_finds_readout_when_box_is_shifted() -> None:
     """The nominal box can be a few pixels off; nearby offsets are scanned."""
     if not DEFAULT_MODEL.is_file():

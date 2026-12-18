@@ -225,7 +225,7 @@ function createTrackerProcess() {
     const args = [
       path.join(REPO_ROOT, "scripts", "run_coord_tracker.py"),
       "--backend",
-      process.env.WUWA_TRACKER_BACKEND || "portal",
+      process.env.WUWA_TRACKER_BACKEND || "auto",
       "--fps",
       process.env.WUWA_TRACKER_FPS || "2",
       "--host",

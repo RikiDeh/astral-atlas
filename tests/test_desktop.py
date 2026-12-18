@@ -1,0 +1,129 @@
+"""Tests for the desktop shell's loopback control API."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from tracker.control import TrackerControl, port_open
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def desktop_script():
+    path = ROOT / "scripts" / "run_desktop.py"
+    spec = importlib.util.spec_from_file_location("run_desktop", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@pytest.fixture()
+def app_server(tmp_path, desktop_script):
+    """A desktop server serving a tiny fake dist directory."""
+    (tmp_path / "index.html").write_text("<html><body>atlas</body></html>", encoding="utf-8")
+    (tmp_path / "regions.json").write_text("{}", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    server, _thread = desktop_script.serve(
+        tmp_path, control, 8765, ui_port=_free_port()
+    )
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base, control
+    finally:
+        control.shutdown()
+        server.shutdown()
+
+
+def test_static_files_are_served(app_server) -> None:
+    base, _control = app_server
+    with urllib.request.urlopen(base + "/", timeout=3) as response:
+        assert response.status == 200
+        assert b"atlas" in response.read()
+    with urllib.request.urlopen(base + "/regions.json", timeout=3) as response:
+        assert response.status == 200
+
+
+def test_path_traversal_stays_inside_root(app_server) -> None:
+    base, _control = app_server
+    with urllib.request.urlopen(base + "/../../etc/passwd", timeout=3) as response:
+        assert b"atlas" in response.read()
+
+
+def test_app_config_reports_tracker_port(app_server) -> None:
+    base, _control = app_server
+    with urllib.request.urlopen(base + "/app-config.json", timeout=3) as response:
+        data = json.loads(response.read())
+    assert data == {"trackerPort": 8765}
+
+
+def test_status_endpoint_reports_stopped(app_server) -> None:
+    base, _control = app_server
+    with urllib.request.urlopen(base + "/api/tracker/status", timeout=3) as response:
+        data = json.loads(response.read())
+    assert data["available"] is True
+    assert data["running"] is False
+    assert data["phase"] == "stopped"
+
+
+def test_control_rejects_foreign_origin(app_server) -> None:
+    base, _control = app_server
+    request = urllib.request.Request(
+        base + "/api/tracker/start",
+        method="POST",
+        headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        urllib.request.urlopen(request, timeout=3)
+    assert caught.value.code == 403
+
+
+def test_unknown_endpoint_is_404(app_server) -> None:
+    base, _control = app_server
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        urllib.request.urlopen(base + "/api/tracker/nope", timeout=3)
+    assert caught.value.code == 404
+
+
+def test_start_without_script_reports_error(app_server) -> None:
+    base, _control = app_server
+    request = urllib.request.Request(
+        base + "/api/tracker/start", method="POST", headers={"Content-Type": "application/json"}
+    )
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        urllib.request.urlopen(request, timeout=3)
+    assert caught.value.code == 500
+    body = json.loads(caught.value.read())
+    assert "tidak ditemukan" in body["error"]
+
+
+def test_port_open_is_false_for_unused_port() -> None:
+    assert port_open(_free_port(), timeout=0.1) is False
+
+
+def test_desktop_script_defaults_to_any_free_port(desktop_script) -> None:
+    args = desktop_script.build_parser().parse_args([])
+    assert args.port == 0
+    assert args.tracker_port == 8765
+    assert args.backend == "auto"
+
+
+def test_loopback_detection(desktop_script) -> None:
+    assert desktop_script.is_loopback("127.0.0.1")
+    assert desktop_script.is_loopback("::1")
+    assert not desktop_script.is_loopback("192.168.1.40")

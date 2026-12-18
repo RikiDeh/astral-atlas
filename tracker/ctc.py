@@ -266,16 +266,20 @@ class CtcReader:
         # crops is far safer than trusting a single best-looking read.
         votes: list[tuple[tuple[int, int, int], float]] = []
         last_text, last_prob = "", 0.0
+        agreed = False
         for shift in (0, -2, 2, -4, 4, -6, 6):
             y = y0 + shift
             if y < 0 or y + strip > band_bgr.shape[0]:
                 continue
             crop = band_bgr[y : y + strip, x0 : x0 + crop_w]
+            # ``min(R,G,B)`` goes first: it keeps the neutral HUD text and the
+            # leading minus on warm backdrops, so the common case settles after
+            # two crops instead of scanning every shift and channel.
             for channel, enhanced in (
-                ("gray", False),
                 ("min", False),
-                ("gray", True),
                 ("min", True),
+                ("gray", False),
+                ("gray", True),
             ):
                 prepared = prepare_input(
                     channel_view(crop, channel),
@@ -291,6 +295,17 @@ class CtcReader:
                 if triple is None:
                     continue
                 votes.append((triple, float(prob)))
+                # Two crops agreeing at the upstream confidence bar is the same
+                # evidence the full scan would weigh, at a tenth of the cost.
+                if sum(
+                    1
+                    for item, item_prob in votes
+                    if item == triple and item_prob >= MIN_CONFIDENCE
+                ) >= 2:
+                    agreed = True
+                    break
+            if agreed:
+                break
 
         if not votes:
             return BandRead(None, last_text, "", last_prob)

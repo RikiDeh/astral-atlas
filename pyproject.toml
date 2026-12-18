@@ -20,6 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Native window for the desktop app (WebKitGTK / WebView2 / WKWebView).
+desktop = ["pywebview>=5"]
 windows = ["bettercam"]
 x11 = ["fastgrab"]
 # Only needed when the CTC model is unavailable (``--reader rapid``).

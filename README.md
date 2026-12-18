@@ -8,37 +8,50 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 - [Setup, Kalibrasi & Troubleshooting](docs/SETUP.md)
 
 ## Status
-- **Phase 0 (Data & Feasibility):** selesai pada aset nyata 1920×1080. Masked `TM_CCOEFF_NORMED` (skala `1.640`) menemukan karakter di `(1024, 750)`, skor `0.640`; ORB global search diuji dan ditolak karena estimasi center meleset.
-- **Phase 1 (Foundation):** selesai — config tervalidasi, pipeline tile Leaflet, preprocessing peta untuk CV, test offline.
-- **Phase 2 (Capture & Calibration):** selesai untuk `grim` (Hyprland/wlroots), `mss` (X11/Windows), dan `portal` (window capture via PipeWire, opt-in); `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
-- **Phase 3 (CV Engine):** selesai — coarse-to-fine masked template matching, donut mask, bounded local tracking, state machine (`LOCKED`, `SEARCHING`, `PAUSED`, `LOST_LOCK`), jump gate + EMA.
-- **Phase 4 (WebSocket + Web UI):** selesai — bridge `~5 Hz`, runner capture→CV→WS, UI React + Leaflet `CRS.Simple` dengan live pin, status, auto-follow, layer marker, filter kategori, dan log collected di `localStorage`.
-- **Phase 5 (Live Tuning):** berikutnya — uji langsung di game, validasi teleport/area gua, frame-diff skip, profiling CPU, serta pengujian Windows/X11.
+- **Phase 0–4:** selesai — capture pasif, kalibrasi, CV engine, WebSocket bridge, dan web UI Leaflet.
+- **Phase 5 (mode OCR koordinat):** selesai — HUD `X,Y,Z` dibaca model CTC 1 MB, dipetakan ke 15 chart appsample dengan affine terkalibrasi; 15.547 marker + ikon appsample.
+- **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (portal → platform default) sehingga Windows/X11 ikut jalan.
+- **Phase 7 (berikutnya):** uji live lintas platform (Windows/X11), overlay always-on-top, dan paket installer.
 
-**Baseline terukur (1 frame):** global `31.8 ms`, lokal `25.5 ms`, confidence `0.640`, threshold lock `0.530`.
+**Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
 
 ## Quick Start
+
+### Aplikasi desktop (tanpa browser)
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,desktop]"
 
-# 1. Kalibrasi ROI minimap (sekali per resolusi)
-python scripts/calibrate_roi.py --scale-ratio 1.640
+# 1. Ambil aset (sekali; semuanya git-ignored)
+python scripts/import_kuro_assets.py --region all --workers 12   # ikon marker
+python scripts/import_appsample.py                              # decode marker bundle
+python scripts/fetch_appsample_tiles.py                         # tile chart appsample
+python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
+python scripts/fetch_ctc_model.py                               # model OCR 1 MB
 
-# 2. Siapkan peta lokal + tile UI (aset tidak di-commit)
-python scripts/generate_tiles.py ~/maps/jinzhou.png -o web/public/tiles --clean
+# 2. Build UI sekali, lalu jalankan aplikasinya
+cd web && npm install && npm run build && cd ..
+python scripts/run_desktop.py
+```
 
-# 3. Jalankan tracker (capture pasif -> CV -> WebSocket)
-python scripts/run_tracker.py --map ~/maps/jinzhou.png
+`run_desktop.py` menyajikan `web/dist` di `127.0.0.1` (port acak) lalu membuka
+jendela native: WebKitGTK di Linux, WebView2 di Windows, WKWebView di macOS.
+Tombol **Start tracker** di panel *Capture process* langsung menyalakan tracker;
+tidak perlu terminal kedua.
 
-# Opsional: tangkap window game saja (tetap jalan saat pindah workspace)
-python scripts/run_tracker.py --backend portal --map ~/maps/jinzhou.png
+- Linux butuh WebKitGTK + PyGObject dari distro (`webkit2gtk-4.1`, `python-gobject`);
+  skrip menambahkan `site-packages` sistem ke path kalau venv tidak punya `gi`.
+- Kalau jendela native tidak bisa dibuka, UI tetap bisa dipakai lewat browser:
+  `python scripts/run_desktop.py --headless` mencetak URL-nya.
+- Untuk pengembangan UI, `cd web && npm run dev` masih jalan seperti biasa
+  (plugin Vite menyediakan API kontrol yang sama).
 
-# 4. Buka UI di terminal lain
-cd web
-npm install
-npm run dev
+### Mode dev / browser (opsional)
+
+```bash
+cd web && npm run dev     # http://localhost:5173
 ```
 
 Buka `http://localhost:5173`. WebSocket default `ws://127.0.0.1:8765`; UI bisa diarahkan ke endpoint lain lewat query string, mis. `http://localhost:5173/?ws=ws://192.168.1.20:8765`.
@@ -97,6 +110,12 @@ tetap jalan saat pindah workspace.
   kalau masih tidak terlihat, klik **Bring picker to this workspace** di panel
   capture, lalu pilih window **Wuthering Waves** (bukan Steam).
 - `--fps 2` sudah cukup dan ramah PC lemah; gerak dot di UI tetap halus.
+  Tracker memaksa OpenCV 1 thread dan melewati OCR saat crop HUD identik
+  (frame-diff skip), jadi CPU-nya ~4 ms/frame.
+- Backend capture `auto` (default): `portal` (window capture, tetap jalan saat
+  pindah workspace) bila tersedia, kalau tidak jatuh ke default platform
+  (`grim` di Wayland, `mss` di X11/Windows, `bettercam` di Windows). Pilih
+  manual dengan `--backend portal|grim|mss|bettercam`.
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
 - Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs
@@ -123,9 +142,11 @@ wuwa-live-map/
 │   ├── PRD.md              # Product Requirements Document
 │   └── SETUP.md            # Setup, kalibrasi, dan troubleshooting
 ├── scripts/                # CLI: capture, kalibrasi, tile, probe, runner
+│   └── run_desktop.py      # Jendela aplikasi native (pywebview) + server lokal
 ├── tracker/                # Python tracker agent
 │   ├── capture/            # Passive capture backends (grim/mss/bettercam/portal)
 │   ├── cv/                 # Matcher, donut mask, stability/state machine
+│   ├── control.py          # Start/stop tracker untuk app desktop & dev server
 │   ├── calibration.py      # ROI picker & two-point scale math
 │   ├── config.py           # Config schema + calibration binding
 │   ├── geometry.py         # Region/Size value objects

@@ -91,10 +91,17 @@ function storedMapId(): string | null {
   }
 }
 
-function resolveWsUrl(): string {
+function resolveWsUrl(desktopPort: number | null): string {
   if (typeof window === "undefined") return defaultWsUrl();
   const override = new URLSearchParams(window.location.search).get("ws");
   if (override && /^wss?:\/\//.test(override)) return override;
+  // The desktop shell pins the tracker port it started; it outranks a value
+  // saved from an earlier browser session on another port.
+  if (desktopPort !== null) {
+    const hostname = window.location.hostname || "127.0.0.1";
+    const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+    return `${protocol}://${hostname}:${desktopPort}`;
+  }
   try {
     const stored = window.localStorage.getItem(WS_STORAGE_KEY);
     if (stored && /^wss?:\/\//.test(stored)) return stored;
@@ -102,6 +109,34 @@ function resolveWsUrl(): string {
     // Storage is optional; fall through to the localhost default.
   }
   return defaultWsUrl();
+}
+
+/**
+ * The desktop shell serves ``/app-config.json`` next to the bundle so the UI
+ * can find the tracker port it started. A plain dev server has no such file,
+ * so the port stays ``null`` and the usual resolution applies.
+ */
+function useDesktopTrackerPort(): number | null {
+  const [port, setPort] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/app-config.json", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: unknown) => {
+        if (cancelled || typeof data !== "object" || data === null) return;
+        const value = (data as Record<string, unknown>).trackerPort;
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+          setPort(value);
+        }
+      })
+      .catch(() => {
+        // Not running in the desktop shell; ignore.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return port;
 }
 
 function BootScreen({ failed = false }: { failed?: boolean }) {
@@ -179,7 +214,8 @@ export default function App() {
   }, [activeRegionId]);
 
   const { collected, toggle, clear } = useCollected();
-  const wsUrl = useMemo(resolveWsUrl, []);
+  const desktopPort = useDesktopTrackerPort();
+  const wsUrl = useMemo(() => resolveWsUrl(desktopPort), [desktopPort]);
   const { payload, status } = useTrackerSocket(wsUrl);
   const trackerControl = useTrackerControl();
 

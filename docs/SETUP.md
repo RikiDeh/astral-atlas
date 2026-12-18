@@ -385,9 +385,39 @@ Endpoint WebSocket dapat dioverride dengan query string:
 http://localhost:5173/?ws=ws://192.168.1.20:8765
 ```
 
+### Aplikasi desktop (tanpa browser)
+
+```bash
+pip install -e ".[desktop]"
+cd web && npm run build && cd ..
+python scripts/run_desktop.py
+```
+
+`run_desktop.py` menyajikan `web/dist` di `127.0.0.1` (port acak) lalu membuka
+jendela native lewat `pywebview`: **WebKitGTK** di Linux, **WebView2** di
+Windows, **WKWebView** di macOS. Karena UI dan API kontrol berada di origin yang
+sama, aplikasi tidak butuh Vite maupun browser.
+
+| Flag | Default | Keterangan |
+| :--- | :--- | :--- |
+| `--port` | `0` | Port server UI (0 = port bebas acak) |
+| `--tracker-port` | `8765` | Port WebSocket tracker yang dipakai aplikasi |
+| `--backend` | `auto` | Backend capture untuk tracker (`auto` → portal → default platform) |
+| `--fps` | `2` | Frekuensi update tracker |
+| `--dev URL` | — | Buka dev server yang sudah jalan, bukan `web/dist` |
+| `--headless` | mati | Sajikan saja tanpa jendela, cetak URL-nya |
+
+- Linux butuh `webkit2gtk-4.1` + `python-gobject` dari distro. Kalau venv tidak
+  punya `gi`, skrip menambahkan `site-packages` sistem ke `sys.path`.
+- UI membaca `/app-config.json` (disediakan server desktop) untuk tahu port
+  tracker, jadi `--tracker-port` selalu dipakai meski browser punya setelan lama.
+- Panel *Capture process* tetap menampilkan tombol **Start tracker** /
+  **Stop tracker**; di aplikasi desktop keduanya memakai API loopback yang sama
+  dengan dev server.
+
 ### Kontrol tracker dari UI
 
-Saat dijalankan lewat `npm run dev`, dev server juga membuka API kontrol
+Baik aplikasi desktop maupun dev server (`npm run dev`) membuka API kontrol
 loopback (`/api/tracker/status|start|stop|picker`). Panel **Capture process** di
 kiri menampilkan status tracker dan tombol **Start tracker** / **Stop tracker**,
 jadi tidak perlu menghafal perintah terminal.
@@ -402,8 +432,8 @@ jadi tidak perlu menghafal perintah terminal.
   tanpa dialog.
 - API hanya menerima request dari `127.0.0.1`/`localhost` dan menolak POST dari
   origin lain.
-- Build produksi statis tidak punya API ini; panel akan menampilkan perintah CLI
-  manual sebagai gantinya.
+- Di luar kedua host itu (mis. `npm run build` statis dibuka langsung) panel
+  menampilkan perintah CLI manual sebagai gantinya.
 
 ### Marker layer
 
@@ -478,9 +508,9 @@ lama dibersihkan otomatis saat `--all`; aset sumber di `assets/maps/` dan
 
 ```bash
 # Window capture: tetap membaca game saat pindah workspace
-python scripts/run_coord_tracker.py --backend portal --fps 2
+python scripts/run_coord_tracker.py --fps 2
 
-# Atau nyalakan dari panel Capture process di UI dev server (Start tracker)
+# Atau nyalakan dari panel Capture process di UI (aplikasi desktop / dev server)
 
 # Uji offline memakai screenshot nyata (tanpa game)
 python scripts/run_coord_tracker.py --image assets/sample_screen.png \
@@ -491,11 +521,26 @@ Opsi penting:
 
 | Flag | Default | Keterangan |
 | :--- | :--- | :--- |
+| `--backend` | `auto` | `auto` = `portal` bila tersedia, kalau tidak default platform (`grim` Wayland, `mss` X11/Windows, `bettercam` Windows) |
 | `--reader` | `auto` | `auto` memakai CTC bila model ada, `rapid` memaksa RapidOCR |
 | `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
-| `--fps` | `2` | 1–3 cukup; OCR CTC ~1 ms/frame |
+| `--fps` | `2` | 1–3 cukup; OCR CTC ~4 ms/frame |
 | `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; hanya relevan bila koordinat cocok ke beberapa layered map) |
 | `--debug` | mati | Tampilkan teks hasil OCR |
+
+### Anggaran CPU (ramah PC lemah)
+
+| Tahap | Biaya terukur |
+| :--- | :--- |
+| Startup (import + model ONNX) | ~2.5 s sekali per proses |
+| OCR CTC per frame | ~4 ms CPU (1 thread OpenCV, early-exit 2 crop) |
+| Frame HUD identik (diam/menu) | 0 ms — OCR dilewati (frame-diff skip) |
+| `resolve_matches` per frame | <0.01 ms |
+| Server UI desktop idle | ~0.2 ms per 3 s |
+
+Dua penghemat utama: `cv2.setNumThreads(1)` (default OpenCV mengikuti jumlah
+core: 161 ms → 37 ms CPU di mesin 16 core) dan early-exit voting CTC (20
+inferensi → 2 inferensi saat bacaan sudah jelas).
 
 ### Cara membaca koordinat
 
@@ -530,6 +575,10 @@ Opsi penting:
 | Dot tidak muncul / peta salah saat di Lahai atau sub-map lain | Peta layered yang berbagi koordinat dengan overworld tidak ditebak otomatis; pilih peta yang benar di pemilih peta (pilihanmu diingat). Untuk memaksa satu frame lewat CLI, pakai `--frame 906`. |
 | OCR sering gagal | Pastikan UI koordinat aktif di pengaturan game; coba `--reader rapid` |
 | Frame rate berat di PC lemah | Turunkan `--fps 1` dan tutup UI berat; model CTC tetap ringan |
+| `pywebview belum terpasang` saat menjalankan app | `pip install -e ".[desktop]"` (atau `pip install pywebview`) |
+| `WebKitGTK/PyGObject tidak ditemukan` | Linux: `sudo pacman -S webkit2gtk-4.1 python-gobject` (Debian/Ubuntu: `gir1.2-webkit2-4.1 python3-gi`) |
+| UI belum dibangun | `cd web && npm install && npm run build`, lalu ulangi `python scripts/run_desktop.py` |
+| Ingin pakai browser saja | `python scripts/run_desktop.py --headless` lalu buka URL yang dicetak |
 
 ---
 
@@ -566,7 +615,7 @@ Test tidak membutuhkan sesi grafis.
 | Pin diam saat game di workspace lain | Game berhenti merender saat tidak fokus. Kembali ke window game; tracker akan resume dari frame baru. |
 | Capture monitor salah di multi-monitor | Berikan `--output NAMA_MONITOR` saat kalibrasi/capture (Hyprland). |
 | `config file is not valid JSON` | Perbaiki/hapus `config.json`, lalu kalibrasi ulang. |
-| UI menampilkan "Chart tiles missing" | Jalankan `python scripts/generate_tiles.py <map.png> -o web/public/tiles --clean`, lalu reload. |
+| UI menampilkan "Chart tiles missing" | Jalankan `python scripts/build_web_regions.py --all`, lalu reload. |
 | Pin tidak muncul, telemetry `DISCONNECTED` | Tracker belum jalan atau port beda. Cek `ws://127.0.0.1:8765`; override dengan `?ws=...`. |
 | UI dari HP tidak connect | Jalankan tracker dengan `--host 0.0.0.0` dan buka `?ws=ws://IP-PC:8765`. Pastikan firewall mengizinkan port. |
 | Confidence sering `PAUSED` | Skala/ROI salah, peta beda region, atau area gua/domain tanpa referensi. Cek `match_probe.py`. |
@@ -578,8 +627,8 @@ Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang di
 
 ## 11. Langkah Berikutnya
 
-- **Phase 5:** uji live di game (bergerak, teleport, menu, cutscene, gua), ukur lock rate/false-lock, dan tuning threshold pada rekaman nyata.
-- Tambahkan **frame-diff skip** untuk mengurangi beban saat karakter diam.
-- Profil CPU/RAM di 1080p dan 1440p; validasi backend Windows (`bettercam`/WGC) dan X11 (`mss`).
-- Uji window capture saat game minimized/kehilangan fokus dan tambahkan indikator frame stale bila perlu.
-- Opsional: overlay always-on-top, adapter data marker komunitas, dan dukungan multi-bahasa.
+- **Uji lintas platform:** jalankan `run_desktop.py` di Windows (WebView2 + `bettercam`/`mss`) dan X11 (`mss`); catat lock rate dan false-lock.
+- **Paket installer:** PyInstaller/Nuitka untuk Windows `.exe` dan AppImage/Flatpak untuk Linux, termasuk `web/dist` di dalam bundle.
+- **Overlay always-on-top** di atas jendela game (opsional), dengan mode click-through.
+- **Adapter data marker komunitas** dan dukungan multi-bahasa.
+- Profil CPU/RAM di 1080p dan 1440p saat bermain aktif; tuning `--fps` per kelas perangkat.

@@ -1,15 +1,15 @@
 # Product Requirements Document (PRD): WuWa Live Interactive Map
 
-> **Versi:** 0.3 (Phase 0–4 terimplementasi)
-> **Status:** Phase 0–4 selesai pada mesin dev (Hyprland, `grim`, 1920×1080). Berikutnya Phase 5: uji live di game dan tuning.
+> **Versi:** 0.4 (mode OCR koordinat + aplikasi desktop)
+> **Status:** Mode utama (OCR koordinat HUD → chart appsample) berjalan di mesin dev (Hyprland, 1920×1080). Aplikasi desktop (pywebview) sudah jalan; cross-platform Windows/X11 sudah punya backend capture tapi belum diuji di mesin aslinya.
 > Poin bertanda **[ASUMSI]** masih perlu divalidasi pada dataset, resolusi, dan platform lain.
 >
-> **Hasil Phase 0 (aset nyata 1920×1080, skala 1.640):** masked `TM_CCOEFF_NORMED` menemukan karakter di `(1024, 750)` dengan skor `0.640` (global 32 ms, lokal 26 ms). ORB global search **ditolak**: estimasi center meleset ke `(~462, 1084)` / `(~292, 954)`. Keputusan ini menjadi dasar FR-5.
+> **Fase lama (CV minimap):** masked `TM_CCOEFF_NORMED` (skala 1.640) menemukan karakter di `(1024, 750)` dengan skor `0.640`. Jalur ini digantikan OCR koordinat HUD karena lebih akurat dan bebas kalibrasi layar; kodenya masih ada sebagai arsip.
 
 ---
 
 ## 1. Ringkasan Produk
-**WuWa Live Interactive Map** adalah aplikasi peta interaktif untuk *Wuthering Waves* yang menampilkan **posisi karakter secara real-time** menggunakan metode **Passive Screen Capture + Computer Vision (CV)**.
+**WuWa Live Interactive Map** adalah **aplikasi desktop** peta interaktif untuk *Wuthering Waves* yang menampilkan **posisi karakter secara real-time** dari pembacaan koordinat `X,Y,Z` di HUD (passive screen capture + OCR).
 
 Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyuntikkan DLL, dan tidak mengotomatisasi input), **ringan di CPU/RAM**, serta dapat berjalan native di **Linux (X11 & Wayland)** dan **Windows**.
 
@@ -24,9 +24,14 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
    - Fokus MVP adalah **akurasi tracking, stabilitas (tidak loncat-loncat), dan efisiensi resource** (`< 5%` CPU saat aktif).
 3. **Cross-Platform (Linux & Windows):**
    - Tracker Agent berjalan native di Linux dan Windows.
-   - Map UI berbasis web (React + Leaflet) sehingga bisa dibuka di browser, monitor kedua, maupun perangkat lain di jaringan lokal.
+   - **Aplikasi desktop** (jendela native lewat pywebview: WebKitGTK / WebView2 /
+     WKWebView) — pengguna tidak perlu membuka browser. UI web yang sama tetap
+     bisa dibuka di browser/monitor kedua/perangkat LAN bila diinginkan.
+   - **Ramah PC kelas menengah-bawah:** siapa pun yang bisa menjalankan WuWa
+     harus bisa memakai tool ini. Anggaran: OCR ~4 ms/frame, 1 thread, tanpa
+     thread pool OpenCV, dan OCR dilewati saat HUD tidak berubah.
 4. **Evidence-Driven:**
-   - Keputusan CV (preprocessing, threshold, skala) ditentukan dari data nyata (Phase 0), bukan tebakan.
+   - Keputusan (preprocessing, threshold, skala) ditentukan dari data nyata, bukan tebakan.
 5. **Legal-Clean Repo:**
    - Repo tidak berisi aset hak cipta Kuro Games (lihat bagian 8).
 
@@ -39,7 +44,10 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **Tidak** mem-build fitur tambahan sebelum core tracking stabil (misal: *custom route sharing*, *cloud sync*, *hotkey overlay*).
 - **Tidak** mendistribusikan gambar peta, ikon, atau dataset marker di dalam repo.
 - **Tidak** mendukung minimap mode rotasi (non-Locked North) di MVP.
-- **Tidak** mendukung adaptasi resolusi sepenuhnya otomatis di MVP. Pengguna dengan resolusi lain cukup menjalankan kalibrasi ulang (tracker mendeteksi perubahan dan memintanya).
+- **Tidak** mendukung adaptasi resolusi sepenuhnya otomatis di MVP. Mode OCR koordinat
+  membaca strip HUD yang diskalakan dengan `min(width/1600, height/900)`, jadi
+  sebagian besar resolusi jalan tanpa kalibrasi; kalibrasi hanya relevan untuk
+  jalur CV minimap lama.
 
 ---
 
@@ -48,28 +56,33 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | Komponen | Spesifikasi Target |
 | :--- | :--- |
 | **OS (referensi dev)** | Linux, sesi **Hyprland (Wayland, wlroots)** |
-| **OS (didukung)** | Linux (X11 & Wayland: wlroots / GNOME / KDE) dan Windows 10/11 |
-| **Resolusi referensi** | **1920×1080, scale 1** (ukuran minimap bawaan game) |
+| **OS (didukung)** | Linux (X11 & Wayland) dan Windows 10/11 |
+| **Perangkat** | PC/laptop yang sanggup menjalankan WuWa; kelas menengah-bawah jadi target utama |
+| **Resolusi referensi** | **1920×1080, scale 1**; 1440p, 16:10, dan 720p diskalakan otomatis |
 | **Mode Game** | Borderless Windowed |
-| **Setting Minimap** | Locked North (Utara tetap di atas) |
-| **Tampilan Map** | Browser modern (monitor kedua / HP via LAN) |
-| **Cakupan peta MVP** | 1 region uji (mis. Jinzhou/Huanglong) |
+| **Tampilan Map** | Aplikasi desktop (jendela native); opsional browser/HP via LAN |
+| **Cakupan peta** | 15 chart appsample (Huanglong … Simulacrum Nexus), 15.547 marker |
 
 **Prinsip: mesin dev hanya referensi pengujian, bukan batasan produk.** Aplikasi ditujukan untuk pengguna umum di Windows dan Linux. Konsekuensinya:
 - Tidak ada path, compositor, atau resolusi yang di-hardcode. Semua bergantung pada config dan kalibrasi.
 - Setiap backend capture berada di balik antarmuka yang sama, dan dipilih otomatis (dengan opsi override) berdasarkan OS/session.
-- Karena mesin dev memakai Hyprland, backend **wlroots (`grim`)** dikerjakan dan diuji lebih dulu di Phase 2. Backend **portal (PipeWire window capture)** juga sudah diimplementasikan dan diuji untuk Hyprland, sehingga tracker tetap membaca window game saat pengguna pindah workspace. Backend lain memakai antarmuka yang sama dan diuji belakangan.
+- Mode OCR koordinat memakai registry capture yang sama: `auto` memilih `portal`
+  (window capture) bila tersedia, lalu jatuh ke default platform (`grim`,
+  `mss`, `bettercam`). Menambah dukungan OS baru = menambah backend, bukan
+  mengubah tracker.
 
-**Matriks dukungan (target rilis MVP):**
+**Matriks dukungan (target rilis):**
 
-| Platform | Backend capture | Status target MVP |
+| Platform | Backend capture | Status |
 | :--- | :--- | :--- |
-| Linux Wayland (wlroots: Hyprland, Sway) | `grim` | Diuji penuh (mesin dev) |
-| Linux X11 | `mss` / `fastgrab` | Diuji (perlu mesin/VM) |
-| Linux GNOME/KDE Wayland | PipeWire / `xdg-desktop-portal` | Best-effort, diuji bila ada penguji |
-| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Diuji (perlu mesin/penguji Windows) |
+| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | Diuji penuh (mesin dev) |
+| Linux X11 | `mss` | Backend siap; perlu mesin/VM penguji |
+| Linux GNOME/KDE Wayland | `portal` | Backend siap; perlu penguji |
+| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Backend siap; perlu mesin/penguji Windows |
 
-**Resolusi:** akurasi divalidasi di 1920×1080 lebih dulu. Resolusi lain (1440p, 4K, dll.) didukung lewat kalibrasi ulang, dan tidak dijamin akurat sampai dites.
+**Resolusi:** strip HUD diskalakan dari `min(width/1600, height/900)` sehingga
+1080p, 1440p, 16:10, dan 720p tidak butuh kalibrasi. Akurasi divalidasi di
+1920×1080; resolusi lain diuji bertahap.
 
 ---
 
@@ -112,6 +125,27 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **FR-11:** Toggle **Auto-Follow** agar kamera peta mengikuti karakter.
 - **FR-12:** Layer marker dasar (Teleport/Beacon, Chest, Casket, dll.) dengan filter kategori dan status "Collected" tersimpan di `localStorage`.
 
+### 5.4a. Mode Koordinat HUD (mode utama)
+- **FR-16:** Membaca `X,Y,Z` dari strip kiri-bawah HUD dengan model CTC 1 MB
+  (fallback RapidOCR), lalu memetakannya ke chart appsample lewat affine
+  `hudToChart` per chart. Tidak butuh kalibrasi ROI minimap.
+- **FR-17:** Katalog 15 chart appsample (Huanglong … Simulacrum Nexus) dengan
+  marker dan ikon appsample; tile disimpan sebagai WebP.
+- **FR-18:** Koordinat yang cocok ke beberapa layered map dipublikasikan semua
+  di `matches`; UI hanya pindah peta otomatis bila cocok ke **satu** region,
+  selain itu pilihan pengguna dipertahankan.
+- **FR-19 (Hemat daya):** OpenCV dipaksa 1 thread; OCR dilewati saat crop HUD
+  identik (frame-diff skip); voting OCR berhenti setelah dua crop sepakat.
+
+### 5.4b. Aplikasi Desktop (`scripts/run_desktop.py`)
+- **FR-20:** Jendela native (pywebview: WebKitGTK / WebView2 / WKWebView) yang
+  menyajikan `web/dist` dari server `127.0.0.1` — tanpa browser dan tanpa Vite.
+- **FR-21:** API kontrol loopback (`/api/tracker/status|start|stop`) di origin
+  yang sama dengan UI, plus `/app-config.json` berisi port tracker; hanya
+  menerima request dari `127.0.0.1` dan menolak POST dari origin asing.
+- **FR-22:** Tracker berjalan sebagai proses anak yang bisa di-start/stop dari
+  panel *Capture process*; keluar aplikasi menghentikan prosesnya.
+
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
   - versi grayscale ter-preprocess untuk CV (ORB dan `matchTemplate`),
@@ -125,15 +159,16 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 | Metrik | Target |
 | :--- | :--- |
-| **CPU Tracker** | `< 5%` rata-rata pada CPU modern di 5 FPS |
+| **CPU Tracker** | `< 5%` rata-rata pada CPU kelas menengah-bawah di 2 FPS |
 | **Latensi tracking** | `< 250 ms` dari gerakan di layar ke pembaruan posisi di peta |
 | **Re-lock setelah teleport** | `< 2 detik` |
 | **Kestabilan** | Tidak ada lonjakan pin acak saat menu `Esc`, loading, atau cutscene |
-| **Memori peta uji** | 4096×4096 grayscale ≈ 16 MB (berwarna 3 channel ≈ 50 MB); runtime CV memakai grayscale |
-| **Akurasi posisi** **[ASUMSI]** | Median error `< 10` px peta, p95 `< 30` px pada dataset Phase 0 |
-| **Baseline terukur (1 frame)** | Error `0 px` pada `(1024,750)`, skor `0.640`, global `31.8 ms`, lokal `25.5 ms` (aset Phase 0) |
+| **Memori** | Model CTC 1 MB + ONNX runtime; RSS proses tracker ~100 MB |
+| **Akurasi posisi (terukur)** | Error ~3 px chart (~2–3 HUD unit) di Lahai & Mengzhou, hasil validasi ground-truth SIFT |
+| **Anggaran OCR** | ~4 ms CPU/frame (1 thread OpenCV, early-exit 2 crop) |
 | **Lock rate** **[ASUMSI]** | `> 95%` frame berjalan normal berstatus `LOCKED` dengan posisi benar |
 | **False-lock rate** **[ASUMSI]** | `< 1%` frame menampilkan posisi salah dengan status `LOCKED` |
+| **Startup** | ~2.5 s (import + muat model) — sekali per proses |
 
 **Cara pengukuran:** metrik akurasi dihitung secara offline dengan menjalankan engine pada dataset Phase 0 dan membandingkannya dengan titik *ground truth* manual. Angka target di atas adalah titik awal dan **wajib disesuaikan** setelah melihat hasil nyata.
 
@@ -144,10 +179,12 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **Phase 0 (Data Collection & Feasibility):** ✅ selesai. Aset nyata 1920×1080, ROI `(32,23,200,200)`, skala `1.640`; masked template matching lolos gate (skor `0.640`), ORB ditolak.
 - **Phase 1 (Foundation):** ✅ selesai. Struktur repo, asset pipeline lokal, `generate_tiles.py`, test peta referensi.
 - **Phase 2 (Capture & Calibration):** ✅ selesai untuk `grim` + `mss` + portal window capture (Hyprland/PipeWire); `bettercam` best-effort; kalibrasi ROI + skala manual/dua titik.
-- **Phase 3 (CV Engine & Offline Tests):** ✅ selesai. Matcher dua tahap, donut mask, state machine, 66 test, regression aset nyata.
-- **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge `~5 Hz`, runner capture→CV→WS, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
-- **Phase 5 (Live Tuning & Polish):** berikutnya. Uji langsung di game, validasi multi-frame/teleport, frame-diff skip, indikator frame stale untuk window capture, tuning threshold, profil CPU, uji Windows/X11.
-- **Post-MVP:** *Always-on-Top* overlay (Tauri/Electron), deteksi layer gua/underground, quick-mark hotkey, auto-update aset tiap patch, dukungan multi-resolusi/ultrawide, minimap rotasi.
+- **Phase 3 (CV Engine & Offline Tests):** ✅ selesai. Matcher dua tahap, donut mask, state machine, regression aset nyata.
+- **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
+- **Phase 5 (Mode Koordinat HUD):** ✅ selesai. OCR CTC `X,Y,Z` → affine per chart appsample, 15 chart + 15.547 marker, tile WebP, detektor palet dibuang.
+- **Phase 6 (Aplikasi Desktop & Efisiensi):** ✅ selesai di mesin dev. Jendela native pywebview + API kontrol loopback, backend capture `auto` (portal → default platform), OpenCV 1 thread, frame-diff skip, early-exit voting CTC.
+- **Phase 7 (Rilis Lintas Platform):** berikutnya. Uji Windows/X11 di mesin asli, paket installer (PyInstaller/AppImage), overlay always-on-top, auto-update aset per patch.
+- **Post-MVP:** quick-mark hotkey, dukungan ultrawide, minimap rotasi.
 
 ---
 

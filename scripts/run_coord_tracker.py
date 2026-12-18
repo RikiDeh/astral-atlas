@@ -95,6 +95,18 @@ def hold_transition_read(changed: bool, last_read, elapsed: float) -> bool:
     )
 
 
+def crop_unchanged(previous: np.ndarray | None, current: np.ndarray) -> bool:
+    """Whether the readout crop is byte-identical to the previous frame.
+
+    Standing still or sitting in a menu makes the game redraw the same pixels;
+    identical pixels cannot hold a different coordinate, so the OCR pass can be
+    skipped entirely (FR-4) and the last read reused.
+    """
+    if previous is None or previous.shape != current.shape:
+        return False
+    return bool(np.array_equal(previous, current))
+
+
 def capture_is_stale(now_mono: float, last_fresh_at: float) -> bool:
     """Whether the portal source stopped delivering new frames."""
     return now_mono - last_fresh_at > CAPTURE_STALE_SECONDS
@@ -122,6 +134,46 @@ def band_from_full(image):
 
 def band_top(frame_height: int) -> int:
     return int(BAND_Y[0] * frame_height / REFERENCE_SIZE[1])
+
+
+def band_region_for(size: tuple[int, int]) -> Region:
+    """The bottom-left coordinate band for a captured surface of ``size``."""
+    width, height = size
+    sy = height / REFERENCE_SIZE[1]
+    sx = width / REFERENCE_SIZE[0]
+    return Region(
+        x=0,
+        y=int(BAND_Y[0] * sy),
+        width=max(1, int(BAND_X1 * sx)),
+        height=max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
+    )
+
+
+def resolve_backend_name(name: str) -> str:
+    """Pick the capture backend name; ``auto`` prefers window capture.
+
+    ``portal`` grabs the game *window*, so tracking keeps working while the
+    player switches workspaces. Where the portal is unavailable (Windows, X11)
+    the platform default from the capture registry takes over.
+    """
+    if name != "auto":
+        return name
+    from tracker.capture import available_backends, detect_backend_name
+
+    if available_backends().get("portal"):
+        return "portal"
+    return detect_backend_name()
+
+
+def create_capture_backend(name: str):
+    """Instantiate the capture backend for the coordinate tracker."""
+    if name == "portal":
+        from tracker.capture.portal_backend import PortalBackend
+
+        return PortalBackend()
+    from tracker.capture import create_backend
+
+    return create_backend(name)
 
 
 def build_reader(args: argparse.Namespace, size: tuple[int, int]):
@@ -167,7 +219,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=ROOT / "assets" / "appsample_cache" / "maps",
         help="Chart manifests used to resolve HUD coordinates",
     )
-    parser.add_argument("--backend", choices=("portal", "grim"), default="portal")
+    parser.add_argument(
+        "--backend",
+        default="auto",
+        help=(
+            "Capture backend: auto (portal window capture when available, "
+            "else the platform default), portal, grim, mss, bettercam"
+        ),
+    )
     parser.add_argument("--fps", type=float, default=2.0)
     parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--host", default=None)
@@ -207,8 +266,9 @@ async def run(args: argparse.Namespace) -> int:
     if not regions:
         raise SystemExit(f"no region manifests in {args.maps}")
 
-    portal = None
-    band_region = None
+    backend = None
+    backend_name = ""
+    band_region: Region | None = None
     band_origin = (0, 0)
     size = None
     if args.image is not None:
@@ -221,28 +281,16 @@ async def run(args: argparse.Namespace) -> int:
     else:
         image = None
         band = None
-        if args.backend == "portal":
-            from tracker.capture.portal_backend import PortalBackend
-
-            portal = PortalBackend()
-            portal.start()
-            win = portal.screen_size()
-            size = (win.width, win.height)
-            sy = win.height / REFERENCE_SIZE[1]
-            sx = win.width / REFERENCE_SIZE[0]
-            band_region = Region(
-                x=0,
-                y=int(BAND_Y[0] * sy),
-                width=max(1, int(BAND_X1 * sx)),
-                height=max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
-            )
-            band_origin = (0, band_region.y)
-        else:
-            probe = grab_full_screen()
-            if probe is None:
-                raise SystemExit("grim capture failed")
-            size = (probe.shape[1], probe.shape[0])
-            band_origin = (0, band_top(size[1]))
+        backend_name = resolve_backend_name(args.backend)
+        try:
+            backend = create_capture_backend(backend_name)
+            backend.start()
+            win = backend.screen_size()
+        except Exception as exc:  # noqa: BLE001 - report the backend failure clearly
+            raise SystemExit(f"capture backend {backend_name!r} failed: {exc}") from exc
+        size = (win.width, win.height)
+        band_region = band_region_for(size)
+        band_origin = (0, band_region.y)
 
     reader, reader_label = build_reader(args, size)
     reader_box = getattr(reader, "_box", None)
@@ -253,8 +301,11 @@ async def run(args: argparse.Namespace) -> int:
     period = 1.0 / args.fps if args.fps > 0 else 0.5
     deadline = time.monotonic() + args.duration if args.duration else None
 
-    if portal is not None:
-        print(f"backend  : portal band {band_region.to_dict()}", flush=True)
+    if backend is not None:
+        print(
+            f"backend  : {backend_name} band {band_region.to_dict() if band_region else None}",
+            flush=True,
+        )
     if server is not None:
         await server.start()
         print(f"websocket: ws://{host}:{server.port}", flush=True)
@@ -282,71 +333,78 @@ async def run(args: argparse.Namespace) -> int:
             started = time.monotonic()
             timestamp = time.time()
 
-            def read_frame():
+            def grab_band():
+                """Capture one band; OCR happens after the frame-diff check."""
                 nonlocal last_sequence, last_fresh_at
                 if image is not None:
-                    grabbed = band
-                elif portal is not None:
-                    captured = portal.grab(band_region)
-                    grabbed = captured.image
-                    sequence = captured.sequence
-                    if sequence is not None:
-                        now_mono = time.monotonic()
-                        if sequence != last_sequence:
-                            last_sequence = sequence
-                            last_fresh_at = now_mono
-                        if capture_is_stale(now_mono, last_fresh_at):
-                            # The captured window stopped delivering frames
-                            # (closed, minimised or frozen pipeline); its last
-                            # image must not keep the tracker locked.
-                            return None, grabbed, True
-                else:
-                    full = grab_full_screen()
-                    if full is None:
-                        return None, None, False
-                    grabbed = band_from_full(full)
-                if grabbed is None:
-                    return None, None, False
-                return reader.read(grabbed, band_origin), grabbed, False
+                    return band, False
+                captured = backend.grab(band_region)
+                sequence = getattr(captured, "sequence", None)
+                if sequence is not None:
+                    now_mono = time.monotonic()
+                    if sequence != last_sequence:
+                        last_sequence = sequence
+                        last_fresh_at = now_mono
+                    if capture_is_stale(now_mono, last_fresh_at):
+                        # The captured window stopped delivering frames
+                        # (closed, minimised or frozen pipeline); its last
+                        # image must not keep the tracker locked.
+                        return captured.image, True
+                return captured.image, False
 
             try:
-                # OCR is blocking; run it off the event loop so the WebSocket
-                # server keeps accepting clients during the first (slow) model
-                # load and each frame.
-                result, frame, stale_capture = await asyncio.to_thread(read_frame)
+                # Capture and OCR are blocking; run them off the event loop so
+                # the WebSocket server keeps accepting clients during the first
+                # (slow) model load and each frame.
+                frame, stale_capture = await asyncio.to_thread(grab_band)
             except Exception as exc:  # noqa: BLE001 - keep tracking through hiccups
-                result, frame, stale_capture = None, None, False
+                frame, stale_capture = None, False
                 print(f"  capture error: {exc}", flush=True)
 
-            # The HUD fades out and back in (menus, combat, transitions), and a
-            # half-faded readout is where the model flips digits. Compare the
-            # readout crop with the previous frame: while it is changing, hold
-            # the last good read instead of trusting a transition frame.
+            result = None
             if frame is not None and not stale_capture:
                 y0 = reader_box[0] - band_origin[1] if reader_box else 0
                 strip = reader_box[1] if reader_box else 0
                 width = reader_box[2] if reader_box else 0
                 crop = frame[max(0, y0) : max(0, y0) + strip, 0:width]
-                changed = (
-                    last_crop is not None
-                    and last_crop.shape == crop.shape
-                    and float(
-                        np.abs(crop.astype(np.int16) - last_crop.astype(np.int16)).mean()
-                    )
-                    > TRANSITION_DIFF
-                )
-                now_mono = time.monotonic()
-                holding = hold_transition_read(
-                    changed, last_band_read, now_mono - last_good_read_at
-                )
-                if holding:
+
+                # Frame-diff skip (FR-4): the game redraws the same pixels when
+                # standing still or in a menu, and identical pixels cannot hold
+                # a different coordinate, so the OCR pass is skipped entirely.
+                if crop_unchanged(last_crop, crop) and last_band_read is not None:
                     result = last_band_read
                 else:
-                    last_crop = crop.copy()
-                    if result is not None and result.coord is not None:
-                        # Only a real, fresh read replaces the held one.
-                        last_band_read = result
-                        last_good_read_at = now_mono
+                    try:
+                        result = await asyncio.to_thread(
+                            reader.read, frame, band_origin
+                        )
+                    except Exception as exc:  # noqa: BLE001 - keep tracking
+                        result = None
+                        print(f"  read error: {exc}", flush=True)
+
+                    # The HUD fades out and back in (menus, combat, transitions),
+                    # and a half-faded readout is where the model flips digits.
+                    # While the crop is changing, hold the last good read instead
+                    # of trusting a transition frame.
+                    changed = (
+                        last_crop is not None
+                        and last_crop.shape == crop.shape
+                        and float(
+                            np.abs(crop.astype(np.int16) - last_crop.astype(np.int16)).mean()
+                        )
+                        > TRANSITION_DIFF
+                    )
+                    now_mono = time.monotonic()
+                    if hold_transition_read(
+                        changed, last_band_read, now_mono - last_good_read_at
+                    ):
+                        result = last_band_read
+                    else:
+                        last_crop = crop.copy()
+                        if result is not None and result.coord is not None:
+                            # Only a real, fresh read replaces the held one.
+                            last_band_read = result
+                            last_good_read_at = now_mono
 
             coord = result.coord if result is not None else None
             if coord is None:
@@ -460,14 +518,29 @@ async def run(args: argparse.Namespace) -> int:
             await asyncio.sleep(max(0.0, remaining))
         return 0
     finally:
-        if portal is not None:
-            portal.stop()
+        if backend is not None:
+            backend.stop()
         if server is not None:
             await server.stop()
 
 
+def limit_opencv_threads(threads: int = 1) -> None:
+    """Keep OpenCV single-threaded.
+
+    The readout band is tiny (~440x50 px), but OpenCV's default thread pool is
+    sized from the core count: on a 16-core box every small resize/colour
+    conversion spun up 16 threads, burning ~4x the CPU for the same wall time.
+    One thread keeps the tracker friendly to low-spec machines and laptops.
+    """
+    try:
+        cv2.setNumThreads(max(1, threads))
+    except Exception:  # pragma: no cover - defensive, cv2 always supports it
+        return
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    limit_opencv_threads()
     try:
         return asyncio.run(run(args))
     except ServerError as exc:
