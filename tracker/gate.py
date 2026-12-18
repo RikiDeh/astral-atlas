@@ -150,8 +150,16 @@ class FixGate:
                 return LOCKED
             return SEARCHING
 
-        mirror_confirmed = False
-        if _is_mirror(coord, self.coord, self.mirror_tolerance):
+        # A dropped leading digit ("1373" read as "375") and a dropped sign
+        # ("1373" read as "-1373") are the two OCR failures seen live at 1440p.
+        # Both keep one axis almost unchanged, so the normal jump rule would
+        # accept them after a few frames and the dot would teleport to another
+        # map. Hold them like a mirror until they repeat for many frames.
+        glitch = _is_mirror(coord, self.coord, self.mirror_tolerance) or _is_digit_loss(
+            coord, self.coord, self.mirror_tolerance
+        )
+        glitch_confirmed = False
+        if glitch:
             if (
                 self._mirror_coord is not None
                 and math.dist(_xy(coord), _xy(self._mirror_coord)) <= 25.0
@@ -163,12 +171,12 @@ class FixGate:
             if self._mirror_streak < self.mirror_confirm_frames:
                 self.last_accept = now
                 return PAUSED
-            mirror_confirmed = True
+            glitch_confirmed = True
         self._mirror_streak = 0
         self._mirror_coord = None
 
         distance = math.dist(_xy(coord), _xy(self.coord))
-        if mirror_confirmed or distance <= self.jump_tolerance:
+        if glitch_confirmed or distance <= self.jump_tolerance:
             # Normal walking moves a few units per frame; this is always safe.
             self.coord = coord
             self.last_accept = now
@@ -206,6 +214,49 @@ def _is_mirror(
         and abs(reference.y) > tolerance
     )
     return mirror_x or mirror_y
+
+
+# A dropped leading digit turns ``1373`` into ``373`` (and ``1388`` into
+# ``388``): the leading glyph is lost, the rest survives. Only that family is
+# matched, and the other axis must stay put, so real travel (both axes move)
+# never falls into this rule.
+DIGIT_LOSS_OTHER_AXIS = 25.0
+
+
+def _dropped_leading_forms(value: float) -> list[float]:
+    """Magnitudes ``value`` can become when leading digits are lost."""
+    text = str(int(abs(value)))
+    forms: list[float] = []
+    for cut in range(1, len(text)):
+        rest = text[cut:]
+        if rest and rest != "0":
+            forms.append(float(rest))
+    return forms
+
+
+def _is_digit_loss(
+    coord: WorldCoordinate, reference: WorldCoordinate, tolerance: float
+) -> bool:
+    """True when one axis looks like the other with its leading digit dropped."""
+    if abs(reference.x) <= tolerance or abs(reference.y) <= tolerance:
+        return False
+    x_lost = abs(coord.y - reference.y) <= DIGIT_LOSS_OTHER_AXIS
+    y_lost = abs(coord.x - reference.x) <= DIGIT_LOSS_OTHER_AXIS
+    if not (x_lost or y_lost):
+        return False
+    return (
+        x_lost
+        and any(
+            abs(abs(coord.x) - form) <= tolerance
+            for form in _dropped_leading_forms(reference.x)
+        )
+    ) or (
+        y_lost
+        and any(
+            abs(abs(coord.y) - form) <= tolerance
+            for form in _dropped_leading_forms(reference.y)
+        )
+    )
 
 
 def _xy(coord: WorldCoordinate) -> tuple[float, float]:

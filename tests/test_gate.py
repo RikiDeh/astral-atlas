@@ -133,3 +133,37 @@ def test_running_path_is_followed() -> None:
         gate.offer(_c(150 * index, -30 * index), index * 0.5)
     assert gate.coord is not None
     assert gate.coord.x > 1000
+
+
+def test_dropped_leading_digit_never_moves_the_dot() -> None:
+    """Live 1440p bug: ``1373`` read as ``375`` must not teleport the dot."""
+    gate = FixGate()
+    assert gate.offer(_c(1373, 724), 0.0) == SEARCHING
+    assert gate.offer(_c(1373, 724), 0.5) == LOCKED
+    # The OCR loses the leading '1' for a few frames.
+    for step in range(5):
+        assert gate.offer(_c(375, 726), 1.0 + step * 0.5) == PAUSED
+    assert gate.coord == _c(1373, 724)
+    # The next clean read locks normally again.
+    assert gate.offer(_c(1373, 724), 4.0) == LOCKED
+
+
+def test_dropped_digit_on_either_axis_is_held() -> None:
+    gate = FixGate()
+    assert gate.offer(_c(1388, 732), 0.0) == SEARCHING
+    assert gate.offer(_c(1388, 732), 0.5) == LOCKED
+    assert gate.offer(_c(388, 732), 1.0) == PAUSED
+    assert gate.offer(_c(1388, 32), 1.5) == PAUSED
+    assert gate.coord == _c(1388, 732)
+
+
+def test_real_teleport_to_a_shorter_coordinate_still_relocks() -> None:
+    """A genuine fast travel (both axes move) must not be mistaken for digit loss."""
+    gate = FixGate()
+    gate.offer(_c(1373, 724), 0.0)
+    gate.offer(_c(1373, 724), 0.5)
+    # Both axes move, so this is a real jump; after the hold window the old
+    # lock is dropped and the new position confirms.
+    states = [gate.offer(_c(375, -6000), 1.0 + i * 0.5) for i in range(15)]
+    assert LOCKED in states
+    assert gate.coord == _c(375, -6000)
