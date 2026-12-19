@@ -66,11 +66,7 @@ jobs:
           # Prefer the portable Debian 12 container build (glibc 2.36).
           # GitHub runners cannot always start nested containers, so fall back
           # to a host build with the same packaging layout.
-          if ! python scripts/build_release.py --skip-smoke; then
-            echo "::warning::container build unavailable; building on the runner host"
-            python scripts/build_bundle.py --no-web-build
-            python scripts/build_release.py --no-build-bundle
-          fi
+          python scripts/build_release.py --host-fallback
 
       - name: Smoke test the installed archive
         run: |

@@ -190,10 +190,13 @@ def build_bundle_in_container(
     skip_smoke: bool = False,
 ) -> Path:
     """Build the bundle in Debian 12 so it needs only glibc >= 2.36."""
-    exe = runtime or find_container_runtime()
+    try:
+        exe = runtime or find_container_runtime()
+    except SystemExit as exc:
+        raise ContainerUnavailable(str(exc)) from exc
     containerfile = root / "packaging" / "Containerfile.bundle"
     if not containerfile.is_file():
-        raise SystemExit(f"Containerfile tidak ditemukan: {containerfile}")
+        raise ContainerUnavailable(f"Containerfile tidak ditemukan: {containerfile}")
     build_command = [
         exe,
         "build",
@@ -204,23 +207,30 @@ def build_bundle_in_container(
         str(containerfile.parent),
     ]
     print("+ " + " ".join(build_command), flush=True)
-    subprocess.run(build_command, check=True)
-    run_command = [
-        exe,
-        "run",
-        "--rm",
-        "-v",
-        f"{root}:/src:z",
-        "-w",
-        "/src",
-        CONTAINER_IMAGE,
-        "sh",
-        "-lc",
-        container_build_script(skip_smoke=skip_smoke),
-    ]
-    print("+ " + " ".join(run_command), flush=True)
-    subprocess.run(run_command, check=True)
+    try:
+        subprocess.run(build_command, check=True)
+        run_command = [
+            exe,
+            "run",
+            "--rm",
+            "-v",
+            f"{root}:/src:z",
+            "-w",
+            "/src",
+            CONTAINER_IMAGE,
+            "sh",
+            "-lc",
+            container_build_script(skip_smoke=skip_smoke),
+        ]
+        print("+ " + " ".join(run_command), flush=True)
+        subprocess.run(run_command, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise ContainerUnavailable(f"build container gagal (exit {exc.returncode})") from exc
     return root / "dist" / BUNDLE_NAME
+
+
+class ContainerUnavailable(RuntimeError):
+    """The portable container build cannot run on this machine."""
 
 
 def create_archive(
@@ -344,6 +354,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="lewati smoke test bundle saat build",
     )
+    parser.add_argument(
+        "--host-fallback",
+        action="store_true",
+        help=(
+            "bila container tidak tersedia, build bundle di host (arsip jadi "
+            "hanya cocok untuk glibc host atau lebih lama)"
+        ),
+    )
     return parser
 
 
@@ -354,15 +372,33 @@ def main(argv: list[str] | None = None) -> int:
     if args.bundle_dir is not None and not args.no_build_bundle:
         raise SystemExit("--bundle-dir hanya dipakai bersama --no-build-bundle")
     use_container = not args.local
-    build_release(
-        version=args.version,
-        arch=args.arch,
-        output_dir=args.output_dir,
-        bundle_dir=args.bundle_dir,
-        no_build_bundle=args.no_build_bundle,
-        use_container=use_container,
-        skip_smoke=args.skip_smoke,
-    )
+    try:
+        build_release(
+            version=args.version,
+            arch=args.arch,
+            output_dir=args.output_dir,
+            bundle_dir=args.bundle_dir,
+            no_build_bundle=args.no_build_bundle,
+            use_container=use_container,
+            skip_smoke=args.skip_smoke,
+        )
+    except ContainerUnavailable as exc:
+        if not args.host_fallback:
+            raise SystemExit(
+                f"{exc}\n"
+                "Pasang podman/docker, atau jalankan ulang dengan --host-fallback "
+                "(arsip mengikuti glibc host)."
+            ) from exc
+        print(f"peringatan: {exc}; build di host", file=sys.stderr, flush=True)
+        build_release(
+            version=args.version,
+            arch=args.arch,
+            output_dir=args.output_dir,
+            bundle_dir=args.bundle_dir,
+            no_build_bundle=args.no_build_bundle,
+            use_container=False,
+            skip_smoke=args.skip_smoke,
+        )
     return 0
 
 

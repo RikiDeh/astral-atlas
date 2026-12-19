@@ -343,3 +343,32 @@ def test_release_archive_documents_the_mit_license() -> None:
     assert license_text.startswith("MIT License")
     bundle_readme = (ROOT / "packaging" / "README-BUNDLE.txt").read_text(encoding="utf-8")
     assert "docs/ASSETS.md" in bundle_readme
+
+
+def test_host_fallback_runs_local_bundle_when_container_unavailable(monkeypatch, tmp_path) -> None:
+    calls: list[bool] = []
+
+    def fake_build_release(**kwargs):
+        calls.append(kwargs["use_container"])
+        if kwargs["use_container"]:
+            raise build_release.ContainerUnavailable("podman tidak ada")
+        return tmp_path / "x.tar.gz", tmp_path / "x.sha256", "deadbeef"
+
+    monkeypatch.setattr(build_release, "build_release", fake_build_release)
+    assert build_release.main(["--host-fallback", "--skip-smoke"]) == 0
+    assert calls == [True, False]
+
+
+def test_without_host_fallback_container_failure_is_an_error(monkeypatch) -> None:
+    def fake_build_release(**kwargs):
+        raise build_release.ContainerUnavailable("podman tidak ada")
+
+    monkeypatch.setattr(build_release, "build_release", fake_build_release)
+    with pytest.raises(SystemExit) as caught:
+        build_release.main([])
+    assert "podman" in str(caught.value)
+
+
+def test_release_workflow_uses_host_fallback_flag() -> None:
+    text = (ROOT / ".github" / "workflows" / "release-linux.yml").read_text(encoding="utf-8")
+    assert "scripts/build_release.py --host-fallback" in text
