@@ -19,6 +19,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from .paths import system_env
+
 #: Overlay window size (CSS pixels). Compact: status, coordinates, confidence.
 OVERLAY_WIDTH = 336
 OVERLAY_HEIGHT = 104
@@ -120,6 +122,7 @@ def _hyprctl(args: list[str], timeout: float = 2.0) -> str | None:
             text=True,
             timeout=timeout,
             check=False,
+            env=system_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -243,6 +246,7 @@ def place_on_hyprland(
                 text=True,
                 timeout=timeout,
                 check=False,
+                env=system_env(),
             )
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -284,6 +288,7 @@ def pin_on_hyprland(title: str = OVERLAY_TITLE, timeout: float = 3.0) -> bool:
                 text=True,
                 timeout=timeout,
                 check=False,
+                env=system_env(),
             )
         except (OSError, subprocess.TimeoutExpired):
             continue

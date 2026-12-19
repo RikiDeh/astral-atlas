@@ -51,6 +51,7 @@ REQUIRED_LAYOUT = (
     f"{INTERNAL}/assets/appsample_cache/maps/main_meta.json",
     f"{INTERNAL}/tracker/capture/portal_helper.py",
     f"{INTERNAL}/tracker/capture/portal_protocol.py",
+    f"{INTERNAL}/tracker/window_helper.py",
     f"{INTERNAL}/webview/js/state.js",
     "README.txt",
 )
@@ -193,7 +194,7 @@ def verify_layout(bundle: Path) -> list[str]:
 
 
 def smoke_help(exe: Path) -> None:
-    for args in (["--help"], ["--run-tracker", "--help"]):
+    for args in (["--help"], ["--version"], ["--run-tracker", "--help"], ["--run-tracker", "--version"]):
         result = subprocess.run(
             [str(exe), *args],
             capture_output=True,
@@ -206,7 +207,7 @@ def smoke_help(exe: Path) -> None:
                 f"smoke test gagal: {exe.name} {' '.join(args)} exit {result.returncode}\n"
                 f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
             )
-    print("smoke: --help dan --run-tracker --help OK", flush=True)
+    print("smoke: --help, --version, dan --run-tracker --help/--version OK", flush=True)
 
 
 def smoke_tracker_offline(exe: Path, root: Path = ROOT) -> None:

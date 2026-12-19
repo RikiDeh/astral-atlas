@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from ..geometry import Region, Size
+from ..paths import system_env
 from .base import CaptureBackend, CaptureError, CaptureFrame, timestamp
 
 
@@ -110,6 +111,7 @@ class GrimBackend(CaptureBackend):
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
+                env=system_env(),
             )
         except (OSError, subprocess.TimeoutExpired):
             return []
@@ -166,6 +168,7 @@ class GrimBackend(CaptureBackend):
                 capture_output=True,
                 timeout=self.timeout,
                 check=False,
+                env=system_env(),
             )
         except FileNotFoundError as exc:
             raise CaptureError(f"grim binary not found: {self._binary}") from exc

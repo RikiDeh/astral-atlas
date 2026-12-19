@@ -19,6 +19,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from .paths import system_env
+
 #: Window classes that belong to the game (Proton/Wine and native builds).
 DEFAULT_GAME_CLASSES = ("steam_app_", "wuthering", "client-win64")
 #: Comma-separated class tokens that replace ``DEFAULT_GAME_CLASSES``.
@@ -52,6 +54,7 @@ def _hyprctl(args: list[str], timeout: float = QUERY_TIMEOUT) -> object | None:
             text=True,
             timeout=timeout,
             check=False,
+            env=system_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

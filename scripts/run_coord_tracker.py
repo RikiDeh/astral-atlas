@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tracker import __version__  # noqa: E402
 from tracker.config import AppConfig  # noqa: E402
 from tracker.coordinates import (  # noqa: E402
     RegionFix,
@@ -227,6 +228,9 @@ def build_reader(args: argparse.Namespace, size: tuple[int, int]):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--version", action="version", version=f"Astral Atlas tracker {__version__}"
+    )
     parser.add_argument("--config", type=Path, default=Path("config.json"))
     parser.add_argument(
         "--maps",

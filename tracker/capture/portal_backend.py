@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from ..geometry import Region, Size
+from ..paths import system_env
 from .base import CaptureBackend, CaptureError, CaptureFrame, timestamp
 from .portal_protocol import HEADER_SIZE, decode_header
 
@@ -60,6 +61,7 @@ def _python_can_run_helper(candidate: str) -> bool:
             capture_output=True,
             timeout=10,
             check=False,
+            env=system_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -137,7 +139,7 @@ class PortalBackend(CaptureBackend):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 bufsize=0,
-                env={**os.environ, "PYTHONUNBUFFERED": "1"},
+                env={**system_env(), "PYTHONUNBUFFERED": "1"},
             )
         except OSError as exc:
             raise CaptureError(f"cannot start portal helper: {exc}") from exc

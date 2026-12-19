@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import urllib.error
@@ -14,16 +13,6 @@ import pytest
 from tracker.control import TrackerControl, port_open
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture(scope="module")
-def desktop_script():
-    path = ROOT / "scripts" / "run_desktop.py"
-    spec = importlib.util.spec_from_file_location("run_desktop", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _free_port() -> int:
@@ -132,6 +121,95 @@ def test_desktop_parser_accepts_output_and_game_class(desktop_script) -> None:
     )
     assert args.output == "HDMI-A-1"
     assert args.game_class == "mygame,other"
+
+
+def test_desktop_parser_accepts_doctor_and_browser(desktop_script) -> None:
+    args = desktop_script.build_parser().parse_args(["--doctor", "--browser"])
+    assert args.doctor is True
+    assert args.browser is True
+    assert desktop_script.build_parser().parse_args([]).doctor is False
+
+
+def test_desktop_version_flag(desktop_script, capsys) -> None:
+    from tracker import __version__
+
+    with pytest.raises(SystemExit) as caught:
+        desktop_script.build_parser().parse_args(["--version"])
+    assert caught.value.code == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_desktop_main_runs_doctor_before_starting_server(
+    desktop_script, monkeypatch
+) -> None:
+    calls = []
+    monkeypatch.setattr(
+        desktop_script, "run_doctor", lambda: calls.append("doctor") or 0
+    )
+    assert desktop_script.main(["--doctor"]) == 0
+    assert calls == ["doctor"]
+
+
+def test_window_helper_command_includes_url_and_storage(
+    desktop_script, tmp_path
+) -> None:
+    command = desktop_script.window_helper_command(
+        "/usr/bin/python3",
+        tmp_path / "window_helper.py",
+        "http://127.0.0.1:17500/",
+        storage=tmp_path / "data",
+    )
+    assert command[0] == "/usr/bin/python3"
+    assert command[1] == str(tmp_path / "window_helper.py")
+    assert command[command.index("--url") + 1] == "http://127.0.0.1:17500/"
+    assert command[command.index("--storage") + 1] == str(tmp_path / "data")
+    assert command[command.index("--title") + 1] == desktop_script.APP_TITLE
+
+
+def test_run_window_helper_returns_exit_status_and_cleans_up(
+    desktop_script, tmp_path
+) -> None:
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    overlay = desktop_script.OverlayController(url="http://127.0.0.1:1/")
+    assert (
+        desktop_script.run_window_helper(
+            [sys.executable, "-c", "pass"], control, overlay, None
+        )
+        == 0
+    )
+    assert (
+        desktop_script.run_window_helper(
+            [sys.executable, "-c", "raise SystemExit(4)"], control, overlay, None
+        )
+        == 1
+    )
+
+
+def test_browser_mode_opens_browser_and_shuts_down(
+    desktop_script, monkeypatch, capsys
+) -> None:
+    class DoneEvent:
+        def __init__(self) -> None:
+            self.waits = 0
+
+        def set(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> bool:
+            self.waits += 1
+            return True
+
+    opened = []
+    monkeypatch.setattr(
+        desktop_script,
+        "open_in_browser",
+        lambda url: opened.append(url) or True,
+    )
+    monkeypatch.setattr(desktop_script.threading, "Event", DoneEvent)
+    control = TrackerControl(port=_free_port(), script=Path("/missing.py"))
+    assert desktop_script.browser_mode("http://127.0.0.1:17500/", control) == 0
+    assert opened == ["http://127.0.0.1:17500/"]
+    assert "UI dibuka di browser" in capsys.readouterr().out
 
 
 def test_tracker_control_forwards_monitor_and_game_class(tmp_path) -> None:

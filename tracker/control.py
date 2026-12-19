@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .paths import is_frozen
+from .paths import is_frozen, system_env
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run_coord_tracker.py"
@@ -68,7 +68,12 @@ def _hyprctl(args: list[str], timeout: float = 3.0) -> tuple[bool, str, str]:
         return False, "", ""
     try:
         result = subprocess.run(
-            [binary, *args], capture_output=True, text=True, timeout=timeout, check=False
+            [binary, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=system_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return False, "", ""

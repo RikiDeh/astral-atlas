@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wuwa-live-map"
-version = "0.1.0"
+version = "0.7.0"
 description = "Live character-position tracking for Wuthering Waves via passive screen capture and OpenCV"
 readme = "README.md"
 requires-python = ">=3.11"

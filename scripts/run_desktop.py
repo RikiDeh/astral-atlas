@@ -21,12 +21,16 @@ import contextlib
 import http.server
 import json
 import os
+import shutil
+import signal
 import socket
 import socketserver
+import subprocess
 import sys
 import threading
 import time
 import urllib.request
+import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -36,9 +40,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tracker import __version__  # noqa: E402
 from tracker import overlay as overlay_helpers  # noqa: E402
 from tracker.control import DEFAULT_PORT, TrackerControl  # noqa: E402
-from tracker.paths import bundle_root  # noqa: E402
+from tracker.doctor import (  # noqa: E402
+    ensure_webkit_available,
+    find_webkit_python,
+    package_hint,
+    run_doctor,
+)
+from tracker.paths import bundle_root, system_env  # noqa: E402
 
 DIST = bundle_root() / "web" / "dist"
 APP_NAME = "Astral Atlas · WuWa Live"
@@ -264,37 +275,6 @@ def wait_for_server(url: str, timeout: float = 10.0) -> bool:
     return False
 
 
-def ensure_webkit_available() -> bool:
-    """Make ``gi`` importable for pywebview's GTK backend on Linux.
-
-    ``pywebview`` uses WebKitGTK through PyGObject, which distros ship in the
-    system ``site-packages`` rather than the project venv. Appending the system
-    directory keeps the venv's own packages first and is a no-op when the venv
-    already has PyGObject (or on Windows/macOS, where pywebview does not use gi).
-    """
-    if not sys.platform.startswith("linux"):
-        return True
-    try:
-        import gi  # noqa: F401
-        return True
-    except ImportError:
-        pass
-    candidates: list[Path] = []
-    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-    for base in ("/usr/lib", "/usr/local/lib", "/usr/lib64"):
-        candidates.append(Path(base) / version / "site-packages")
-        candidates.append(Path(base) / "python3" / "dist-packages")
-    for candidate in candidates:
-        if (candidate / "gi").is_dir() and str(candidate) not in sys.path:
-            sys.path.append(str(candidate))
-            break
-    try:
-        import gi  # noqa: F401
-    except ImportError:
-        return False
-    return True
-
-
 def default_storage_path() -> Path:
     """Where the webview keeps cookies/localStorage between launches."""
     if sys.platform.startswith("win"):
@@ -304,6 +284,159 @@ def default_storage_path() -> Path:
         return Path.home() / "Library" / "Application Support" / "AstralAtlas"
     base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     return base / "astral-atlas"
+
+
+def notify_failure(summary: str, body: str) -> None:
+    """Best-effort desktop notification when launched without a terminal.
+
+    From a menu launcher stderr is invisible, so a missing WebKitGTK would look
+    like nothing happened. Never raises; silently does nothing without
+    ``notify-send``.
+    """
+    binary = shutil.which("notify-send")
+    if not binary:
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            [binary, "--app-name=Astral Atlas", summary, body],
+            env=system_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+
+
+def open_in_browser(url: str) -> bool:
+    """Open ``url`` in the system browser without the bundle's library path.
+
+    ``webbrowser`` launches ``xdg-open`` with an inherited environment, which
+    in a frozen bundle means the bundled ``LD_LIBRARY_PATH`` and a broken
+    ``/bin/sh``. Try a clean ``xdg-open`` first, then fall back to ``webbrowser``.
+    """
+    opener = shutil.which("xdg-open")
+    if opener:
+        try:
+            result = subprocess.run(
+                [opener, url],
+                env=system_env(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            result = None
+        if result is not None and result.returncode == 0:
+            return True
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:  # noqa: BLE001 - best effort browser launch
+        return False
+
+
+def browser_mode(
+    url: str,
+    control: TrackerControl,
+    server: AppServer | None = None,
+) -> int:
+    """Serve the UI and open it in the system browser until Ctrl+C/SIGTERM.
+
+    This is the fallback for Linux desktops without usable WebKitGTK/PyGObject
+    bindings. The server stays alive while the browser is open; stopping the
+    process shuts the tracker down cleanly.
+    """
+    stop = threading.Event()
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.getsignal(signum)
+            signal.signal(signum, lambda *_args: stop.set())
+    try:
+        print(f"UI dibuka di browser: {url}", flush=True)
+        print("Tekan Ctrl+C untuk menghentikan Astral Atlas.", flush=True)
+        opened = open_in_browser(url)
+        if not opened:
+            print("Buka URL di atas secara manual di browser.", flush=True)
+        while not stop.wait(0.5):
+            pass
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if threading.current_thread() is threading.main_thread():
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+        control.shutdown()
+        if server is not None:
+            with contextlib.suppress(Exception):
+                server.shutdown()
+    return 0
+
+
+def window_helper_command(
+    python: str,
+    script: Path,
+    url: str,
+    *,
+    storage: Path | None = None,
+    title: str = APP_TITLE,
+    width: int = 1440,
+    height: int = 900,
+) -> list[str]:
+    """Argv for the system-Python WebKitGTK window helper."""
+    path = storage if storage is not None else default_storage_path()
+    return [
+        python,
+        str(script),
+        "--url",
+        url,
+        "--storage",
+        str(path),
+        "--title",
+        title,
+        "--width",
+        str(width),
+        "--height",
+        str(height),
+    ]
+
+
+def run_window_helper(
+    command: list[str],
+    control: TrackerControl,
+    overlay: OverlayController,
+    server: AppServer | None = None,
+) -> int:
+    """Run the helper window process and clean up when it closes."""
+    try:
+        process = subprocess.Popen(command, env=system_env())
+    except OSError as exc:
+        print(f"error: gagal membuka jendela helper WebKitGTK: {exc}", file=sys.stderr)
+        control.shutdown()
+        if server is not None:
+            with contextlib.suppress(Exception):
+                server.shutdown()
+        return 1
+    try:
+        code = process.wait()
+    except KeyboardInterrupt:
+        process.terminate()
+        try:
+            code = process.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            code = 0
+    finally:
+        overlay.stop()
+        control.shutdown()
+        if server is not None:
+            with contextlib.suppress(Exception):
+                server.shutdown()
+    if code not in (0, None):
+        print(f"error: jendela helper WebKitGTK keluar dengan kode {code}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def overlay_url(url: str) -> str:
@@ -496,6 +629,19 @@ class OverlayController:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--version", action="version", version=f"Astral Atlas {__version__}"
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="periksa sesi, dependensi sistem, backend capture, dan aset lalu keluar",
+    )
+    parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="buka UI di browser sistem, bukan jendela native",
+    )
     parser.add_argument("--port", type=int, default=0, help="UI server port (0 = any free port)")
     parser.add_argument(
         "--tracker-port", type=int, default=DEFAULT_PORT, help="Tracker WebSocket port"
@@ -548,6 +694,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.doctor:
+        return run_doctor()
     control = TrackerControl(
         port=args.tracker_port,
         backend=args.backend,
@@ -559,6 +707,7 @@ def main(argv: list[str] | None = None) -> int:
         monitor=args.overlay_monitor,
         click_through=args.overlay_click_through,
     )
+    server: AppServer | None = None
 
     if args.dev:
         url = args.dev.rstrip("/")
@@ -596,24 +745,53 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     overlay.url = url
+    if args.browser:
+        return browser_mode(url, control, server)
+
     try:
         import webview
+
+        has_webview = True
     except ImportError:
-        print(
-            "error: pywebview belum terpasang.\n"
-            "Jalankan: pip install pywebview\n"
-            f"Atau buka {url} di browser.",
-            file=sys.stderr,
-        )
-        return 1
-    if sys.platform.startswith("linux") and not ensure_webkit_available():
-        print(
-            "error: WebKitGTK/PyGObject tidak ditemukan.\n"
-            "Install: sudo pacman -S webkit2gtk-4.1 python-gobject  "
-            "(Debian/Ubuntu: gir1.2-webkit2-4.1 python3-gi)\n"
-            f"Atau buka {url} di browser.",
-            file=sys.stderr,
-        )
+        has_webview = False
+
+    native_ok = has_webview
+    if native_ok and sys.platform.startswith("linux"):
+        native_ok = ensure_webkit_available()
+
+    if not native_ok:
+        helper = find_webkit_python() if sys.platform.startswith("linux") else None
+        if helper is not None:
+            python, script, detail = helper
+            if args.overlay:
+                print(
+                    "peringatan: --overlay butuh pywebview; overlay dilewati "
+                    "di mode helper WebKitGTK sistem.",
+                    file=sys.stderr,
+                )
+            print(f"jendela  : {detail} via {python}", flush=True)
+            command = window_helper_command(python, script, url)
+            return run_window_helper(command, control, overlay, server)
+        if not has_webview:
+            message = (
+                "error: pywebview belum terpasang.\n"
+                "Jalankan: pip install pywebview\n"
+                f"Atau jalankan ulang dengan --browser untuk membuka {url} di browser."
+            )
+            hint = "pywebview belum terpasang"
+        else:
+            message = (
+                "error: WebKitGTK/PyGObject tidak ditemukan.\n"
+                f"Install: {package_hint('window')}\n"
+                f"Atau jalankan ulang dengan --browser untuk membuka {url} di browser."
+            )
+            hint = "WebKitGTK/PyGObject tidak ditemukan"
+        print(message, file=sys.stderr)
+        notify_failure("Astral Atlas tidak bisa membuka jendela", hint)
+        control.shutdown()
+        if server is not None:
+            with contextlib.suppress(Exception):
+                server.shutdown()
         return 1
 
     webview.create_window(
@@ -645,11 +823,10 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         overlay.stop()
         control.shutdown()
-        if not args.dev:
+        if not args.dev and server is not None:
             with contextlib.suppress(Exception):
                 server.shutdown()
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

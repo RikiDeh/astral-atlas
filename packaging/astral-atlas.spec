@@ -30,6 +30,8 @@ datas = [
     # PortalBackend runs these with the system Python that has dbus/GStreamer.
     (str(ROOT / "tracker" / "capture" / "portal_helper.py"), "tracker/capture"),
     (str(ROOT / "tracker" / "capture" / "portal_protocol.py"), "tracker/capture"),
+    # The optional WebKitGTK window helper is also run by the system Python.
+    (str(ROOT / "tracker" / "window_helper.py"), "tracker"),
     (str(WEBVIEW_JS), "webview/js"),
 ]
 
