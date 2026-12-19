@@ -178,3 +178,11 @@ def test_monitor_rects_returns_every_monitor(monkeypatch) -> None:
 def test_monitor_rects_is_empty_without_hyprland(monkeypatch) -> None:
     monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [])
     assert overlay.monitor_rects() == []
+
+
+def test_window_helper_defaults_match_the_overlay_constants() -> None:
+    from tracker import window_helper
+
+    assert window_helper.OVERLAY_WIDTH == overlay.OVERLAY_WIDTH
+    assert window_helper.OVERLAY_HEIGHT == overlay.OVERLAY_HEIGHT
+    assert window_helper.OVERLAY_TITLE == overlay.OVERLAY_TITLE
