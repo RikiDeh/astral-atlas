@@ -121,6 +121,12 @@ class HelperApp:
     # -- windows -----------------------------------------------------------
     def _webview(self):
         view = self.WebKit2.WebView.new_with_context(self.context)
+        # pywebview paints the WebView with the window's background colour so
+        # there is no white flash before the page loads; match it here too.
+        with contextlib.suppress(Exception):
+            rgba = self.Gdk.RGBA()
+            rgba.parse("#041013")
+            view.set_background_color(rgba)
         settings = view.get_settings()
         for option, value in (
             ("enable_webgl", True),
