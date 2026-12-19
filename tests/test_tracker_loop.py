@@ -82,3 +82,28 @@ def test_auto_backend_uses_platform_default(tracker_script, monkeypatch) -> None
     assert tracker_script.resolve_backend_name("auto") == "grim"
     monkeypatch.setattr("tracker.capture.detect_backend_name", lambda: "mss")
     assert tracker_script.resolve_backend_name("auto") == "mss"
+
+
+def test_cli_accepts_output_and_game_class(tracker_script) -> None:
+    args = tracker_script.build_parser().parse_args(
+        ["--output", "HDMI-A-1", "--game-class", "mygame,other"]
+    )
+    assert args.output == "HDMI-A-1"
+    assert args.game_class == "mygame,other"
+
+
+def test_create_capture_backend_forwards_output_only_to_grim(
+    tracker_script, monkeypatch
+) -> None:
+    captured = {}
+
+    def fake_create(name, **options):
+        captured["name"] = name
+        captured["options"] = options
+        return object()
+
+    monkeypatch.setattr("tracker.capture.create_backend", fake_create)
+    tracker_script.create_capture_backend("grim", "HDMI-A-1")
+    assert captured == {"name": "grim", "options": {"output": "HDMI-A-1"}}
+    tracker_script.create_capture_backend("mss", "HDMI-A-1")
+    assert captured == {"name": "mss", "options": {}}

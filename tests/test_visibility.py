@@ -10,8 +10,9 @@ from tracker import visibility as vis
 
 
 @pytest.fixture(autouse=True)
-def _fresh_cache():
+def _fresh_cache(monkeypatch):
     """Each test starts (and ends) with an empty visibility cache."""
+    monkeypatch.delenv(vis.GAME_CLASSES_ENV, raising=False)
     vis.clear_cache()
     yield
     vis.clear_cache()
@@ -170,3 +171,44 @@ def test_visibility_query_is_cached(monkeypatch) -> None:
     # Bypassing the cache queries again.
     vis.game_visible(use_cache=False)
     assert calls["n"] > first
+
+
+def test_game_classes_env_override(monkeypatch) -> None:
+    monkeypatch.setenv(vis.GAME_CLASSES_ENV, " MyGame, Other ")
+    assert vis.resolve_game_classes() == ("mygame", "other")
+    # An explicit flag wins over the environment.
+    assert vis.resolve_game_classes("cli-class") == ("cli-class",)
+    # Blank input falls back to the built-in defaults.
+    assert vis.parse_game_classes(" , ") == vis.DEFAULT_GAME_CLASSES
+
+
+def test_custom_game_class_env_is_used_by_visibility(monkeypatch) -> None:
+    monkeypatch.setenv(vis.GAME_CLASSES_ENV, "mygame")
+    monkeypatch.setattr(
+        vis,
+        "_hyprctl",
+        _hyprctl_stub(
+            monitors=[{"id": 1, "activeWorkspace": {"id": 3}}],
+            clients=[
+                {"class": "MyGame", "workspace": {"id": 3}, "monitor": 1},
+            ],
+        ),
+    )
+    assert vis.game_visible().visible is True
+
+
+def test_explicit_game_classes_override_env_and_cache(monkeypatch) -> None:
+    monkeypatch.setenv(vis.GAME_CLASSES_ENV, "mygame")
+    monkeypatch.setattr(
+        vis,
+        "_hyprctl",
+        _hyprctl_stub(
+            monitors=[{"id": 1, "activeWorkspace": {"id": 3}}],
+            clients=[
+                {"class": "MyGame", "workspace": {"id": 3}, "monitor": 1},
+            ],
+        ),
+    )
+    # Different class tuples must not reuse each other's cached answer.
+    assert vis.game_visible(classes=("mygame",)).visible is True
+    assert vis.game_visible(classes=("steam_app_",)).visible is False

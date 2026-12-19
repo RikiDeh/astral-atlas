@@ -68,7 +68,13 @@ python scripts/match_probe.py --scale 1.64 --debug-out /tmp/match.png
 
 ### Opsi capture
 - `--backend portal` menangkap window game via xdg-desktop-portal + PipeWire. Dialog Share muncul saat pertama kali; pilih window Wuthering Waves dan centang **Remember this choice** agar run berikutnya tidak bertanya lagi. Butuh system Python dengan `dbus`/PyGObject dan GStreamer `pipewiresrc`.
-- `--output NAMA_MONITOR` memilih monitor untuk backend `grim`.
+- `--output NAMA_MONITOR` memilih monitor untuk backend `grim` (tersedia di
+  `run_tracker.py`, `run_coord_tracker.py`, dan `run_desktop.py`). Di Hyprland
+  tracker tetap otomatis mengikuti monitor tempat game tampil; `--output`
+  menolong di compositor tanpa `hyprctl`.
+- `--game-class TOKEN1,TOKEN2` (atau env `WUWA_GAME_CLASSES`) mengganti daftar
+  class window game untuk visibility gate (default `steam_app_,wuthering,
+  client-win64`). Flag menang atas env.
 - `capture.backend` di `config.json` bisa diisi `grim`, `portal`, `mss`, `bettercam`, atau `auto`.
 
 ### Opsi server
@@ -118,7 +124,8 @@ tetap jalan saat pindah workspace.
   workspace, tapi di Hyprland sesi screencast membuat compositor menyalin
   window penuh di CPU (~65% satu core di 2560×1440), jadi opt-in. Saat game
   tidak tampil di layar, tracker berhenti grab dan menahan posisi terakhir
-  (`PAUSED`).
+  (`PAUSED`). Kalau window game tidak dikenali gate, tambahkan token class-nya
+  lewat `--game-class` atau `WUWA_GAME_CLASSES`.
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
 - Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs

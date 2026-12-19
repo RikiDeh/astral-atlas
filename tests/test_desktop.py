@@ -121,6 +121,28 @@ def test_desktop_script_defaults_to_any_free_port(desktop_script) -> None:
     assert args.port == 0
     assert args.tracker_port == 8765
     assert args.backend == "auto"
+    assert args.output is None
+    assert args.game_class is None
+
+
+def test_desktop_parser_accepts_output_and_game_class(desktop_script) -> None:
+    args = desktop_script.build_parser().parse_args(
+        ["--output", "HDMI-A-1", "--game-class", "mygame,other"]
+    )
+    assert args.output == "HDMI-A-1"
+    assert args.game_class == "mygame,other"
+
+
+def test_tracker_control_forwards_monitor_and_game_class(tmp_path) -> None:
+    control = TrackerControl(
+        script=tmp_path / "tracker.py",
+        port=9999,
+        output="HDMI-A-1",
+        game_class="mygame,other",
+    )
+    args = control._args()
+    assert args[args.index("--output") + 1] == "HDMI-A-1"
+    assert args[args.index("--game-class") + 1] == "mygame,other"
 
 
 def test_loopback_detection(desktop_script) -> None:
@@ -129,10 +151,13 @@ def test_loopback_detection(desktop_script) -> None:
     assert not desktop_script.is_loopback("192.168.1.40")
 
 
-def test_ui_port_prefers_a_stable_default(desktop_script) -> None:
-    # A stable origin is what keeps localStorage between launches.
+def test_ui_port_prefers_a_stable_default(desktop_script, monkeypatch) -> None:
+    # A stable origin is what keeps localStorage between launches. Pick a free
+    # "default" so the test also passes while the real app is running on 17500.
+    preferred = _free_port()
+    monkeypatch.setattr(desktop_script, "DEFAULT_UI_PORT", preferred)
     port = desktop_script.find_free_port(desktop_script.DEFAULT_UI_PORT)
-    assert port == desktop_script.DEFAULT_UI_PORT
+    assert port == preferred
     # A busy preferred port must not crash the app; it falls back to any port.
     import socket
 

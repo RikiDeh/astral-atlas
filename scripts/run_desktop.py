@@ -259,6 +259,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--backend", default="auto", help="Capture backend passed to the tracker")
     parser.add_argument("--fps", type=float, default=2.0, help="Tracker update rate")
     parser.add_argument(
+        "--output",
+        default=None,
+        help="Monitor name for grim (default: focused monitor, then follow the game's monitor)",
+    )
+    parser.add_argument(
+        "--game-class",
+        default=None,
+        metavar="TOKENS",
+        help=(
+            "Comma-separated window class tokens identifying the game "
+            "(default: steam_app_, wuthering, client-win64; env WUWA_GAME_CLASSES)"
+        ),
+    )
+    parser.add_argument(
         "--dist", type=Path, default=DIST, help="Built web UI directory (default: web/dist)"
     )
     parser.add_argument(
@@ -274,7 +288,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    control = TrackerControl(port=args.tracker_port, backend=args.backend, fps=args.fps)
+    control = TrackerControl(
+        port=args.tracker_port,
+        backend=args.backend,
+        fps=args.fps,
+        output=args.output,
+        game_class=args.game_class,
+    )
 
     if args.dev:
         url = args.dev.rstrip("/")

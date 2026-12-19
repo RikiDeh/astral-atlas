@@ -147,6 +147,9 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   menerima request dari `127.0.0.1` dan menolak POST dari origin asing.
 - **FR-22:** Tracker berjalan sebagai proses anak yang bisa di-start/stop dari
   panel *Capture process*; keluar aplikasi menghentikan prosesnya.
+- **FR-22a:** Override aman untuk lingkungan berbeda: `--game-class` / env
+  `WUWA_GAME_CLASSES` mengganti token class window game untuk visibility gate,
+  dan `--output` memilih monitor `grim` bila `hyprctl` tidak tersedia.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:

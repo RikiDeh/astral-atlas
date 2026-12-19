@@ -56,7 +56,7 @@ from tracker.ocr import (  # noqa: E402
     CoordinateReader,
 )
 from tracker.server import ServerError, TrackerServer  # noqa: E402
-from tracker.visibility import game_visible  # noqa: E402
+from tracker.visibility import game_visible, resolve_game_classes  # noqa: E402
 
 # Band geometry in a 1920x1080 frame. The coordinate readout lives in the
 # bottom-left corner; the date/time follows it. Both are scaled with the window.
@@ -155,14 +155,20 @@ def resolve_backend_name(name: str) -> str:
     return detect_backend_name()
 
 
-def create_capture_backend(name: str):
-    """Instantiate the capture backend for the coordinate tracker."""
+def create_capture_backend(name: str, output: str | None = None):
+    """Instantiate the capture backend for the coordinate tracker.
+
+    ``output`` selects a monitor for ``grim`` (useful on compositors without
+    ``hyprctl`` where the visibility gate cannot discover the game's monitor).
+    """
     if name == "portal":
         from tracker.capture.portal_backend import PortalBackend
 
-        return PortalBackend()
+        return PortalBackend(output=output)
     from tracker.capture import create_backend
 
+    if name == "grim":
+        return create_backend(name, output=output)
     return create_backend(name)
 
 
@@ -218,6 +224,23 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--fps", type=float, default=2.0)
+    parser.add_argument(
+        "--output",
+        default=None,
+        help=(
+            "Monitor name for grim (e.g. HDMI-A-1). Default: grim picks the "
+            "focused monitor and follows the game's monitor when hyprctl reports it"
+        ),
+    )
+    parser.add_argument(
+        "--game-class",
+        default=None,
+        metavar="TOKENS",
+        help=(
+            "Comma-separated window class tokens identifying the game "
+            "(default: steam_app_, wuthering, client-win64; env WUWA_GAME_CLASSES)"
+        ),
+    )
     parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
@@ -255,6 +278,7 @@ async def run(args: argparse.Namespace) -> int:
     regions = load_all_regions(args.maps)
     if not regions:
         raise SystemExit(f"no region manifests in {args.maps}")
+    game_classes = resolve_game_classes(args.game_class)
 
     backend = None
     backend_name = ""
@@ -273,7 +297,7 @@ async def run(args: argparse.Namespace) -> int:
         band = None
         backend_name = resolve_backend_name(args.backend)
         try:
-            backend = create_capture_backend(backend_name)
+            backend = create_capture_backend(backend_name, args.output)
             backend.start()
             win = backend.screen_size()
         except Exception as exc:  # noqa: BLE001 - report the backend failure clearly
@@ -314,6 +338,8 @@ async def run(args: argparse.Namespace) -> int:
         f"maps     : {len(regions)} regions | fps={args.fps} | reader={reader_label}",
         flush=True,
     )
+    if backend is not None and backend_name != "portal":
+        print(f"gate     : classes {', '.join(game_classes)}", flush=True)
 
     gate = FixGate(confirm_frames=1 if (args.once or args.image is not None) else 2)
     last_fix: RegionFix | None = None
@@ -351,7 +377,7 @@ async def run(args: argparse.Namespace) -> int:
                 # the last position until the game is visible again. The portal
                 # backend captures the window itself and is exempt.
                 if backend_name != "portal":
-                    visibility = game_visible()
+                    visibility = game_visible(classes=game_classes)
                     if visibility.visible is False:
                         return None, False, True
                     # Multi-monitor: grim captures the focused monitor, so point

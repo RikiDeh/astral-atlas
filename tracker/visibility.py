@@ -14,12 +14,15 @@ platforms, or when the compositor cannot be queried, the gate reports
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
 
 #: Window classes that belong to the game (Proton/Wine and native builds).
 DEFAULT_GAME_CLASSES = ("steam_app_", "wuthering", "client-win64")
+#: Comma-separated class tokens that replace ``DEFAULT_GAME_CLASSES``.
+GAME_CLASSES_ENV = "WUWA_GAME_CLASSES"
 
 #: Default query timeout; hyprctl answers in a few milliseconds when healthy.
 QUERY_TIMEOUT = 2.0
@@ -60,37 +63,67 @@ def _hyprctl(args: list[str], timeout: float = QUERY_TIMEOUT) -> object | None:
         return None
 
 
+def parse_game_classes(raw: str | None) -> tuple[str, ...]:
+    """Parse comma-separated window-class tokens (blank falls back to default)."""
+    if raw is None:
+        return DEFAULT_GAME_CLASSES
+    tokens = tuple(token.strip().lower() for token in raw.split(",") if token.strip())
+    return tokens or DEFAULT_GAME_CLASSES
+
+
+def resolve_game_classes(value: str | None = None) -> tuple[str, ...]:
+    """Explicit ``--game-class`` wins over ``WUWA_GAME_CLASSES`` over defaults."""
+    raw = value if value is not None else os.environ.get(GAME_CLASSES_ENV)
+    return parse_game_classes(raw)
+
+
 #: Visibility is polled every tracker frame; the compositor does not change
 #: workspaces faster than a second, so a short cache keeps the two hyprctl
 #: spawns (~9 ms each) out of the hot loop.
 CACHE_SECONDS = 1.0
-_cache: dict[str, object] = {"at": -1e9, "value": None}
+_cache: dict[str, object] = {"at": -1e9, "value": None, "classes": ()}
 
 
 def clear_cache() -> None:
     """Drop the cached query (tests, or after a monitor change)."""
     _cache["at"] = -1e9
     _cache["value"] = None
+    _cache["classes"] = ()
 
 
 def game_visible(
-    classes: tuple[str, ...] = DEFAULT_GAME_CLASSES,
+    classes: tuple[str, ...] | None = None,
     timeout: float = QUERY_TIMEOUT,
     *,
     use_cache: bool = True,
 ) -> Visibility:
-    """Whether a game window sits on an on-screen workspace (Hyprland)."""
+    """Whether a game window sits on an on-screen workspace (Hyprland).
+
+    ``classes`` defaults to the configured ``WUWA_GAME_CLASSES`` override (or
+    ``DEFAULT_GAME_CLASSES``); pass an explicit tuple from the CLI flag.
+    """
     import time
 
+    if classes is None:
+        resolved = tuple(token.lower() for token in resolve_game_classes())
+    else:
+        resolved = tuple(
+            str(token).strip().lower() for token in classes if str(token).strip()
+        ) or DEFAULT_GAME_CLASSES
     now = time.monotonic()
-    if use_cache and now - float(_cache["at"]) < CACHE_SECONDS:
+    if (
+        use_cache
+        and _cache["classes"] == resolved
+        and now - float(_cache["at"]) < CACHE_SECONDS
+    ):
         cached = _cache["value"]
         if isinstance(cached, Visibility):
             return cached
 
-    result = _query(classes, timeout)
+    result = _query(resolved, timeout)
     _cache["at"] = now
     _cache["value"] = result
+    _cache["classes"] = resolved
     return result
 
 

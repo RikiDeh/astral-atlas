@@ -152,6 +152,8 @@ class TrackerControl:
         port: int = DEFAULT_PORT,
         backend: str = "auto",
         fps: float = 2.0,
+        output: str | None = None,
+        game_class: str | None = None,
         extra_args: tuple[str, ...] = (),
         env: dict[str, str] | None = None,
     ) -> None:
@@ -160,6 +162,8 @@ class TrackerControl:
         self.port = port
         self.backend = backend
         self.fps = fps
+        self.output = output
+        self.game_class = game_class
         self.extra_args = extra_args
         self.env = env
         self._lock = threading.Lock()
@@ -217,7 +221,7 @@ class TrackerControl:
 
     # -- lifecycle ---------------------------------------------------------
     def _args(self) -> list[str]:
-        return [
+        args = [
             str(self.script),
             "--backend",
             self.backend,
@@ -227,8 +231,13 @@ class TrackerControl:
             "127.0.0.1",
             "--port",
             str(self.port),
-            *self.extra_args,
         ]
+        if self.output:
+            args += ["--output", self.output]
+        if self.game_class:
+            args += ["--game-class", self.game_class]
+        args += list(self.extra_args)
+        return args
 
     def start(self) -> dict[str, Any]:
         with self._lock:

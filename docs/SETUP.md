@@ -404,6 +404,8 @@ sama, aplikasi tidak butuh Vite maupun browser.
 | `--tracker-port` | `8765` | Port WebSocket tracker yang dipakai aplikasi |
 | `--backend` | `auto` | Backend capture tracker (`auto` = default platform: grim/mss/bettercam; `portal` opt-in) |
 | `--fps` | `2` | Frekuensi update tracker |
+| `--output` | — | Nama monitor untuk `grim` (mis. `HDMI-A-1`); di Hyprland tetap ikut monitor game otomatis |
+| `--game-class` | default | Token class window game, dipisah koma (atau env `WUWA_GAME_CLASSES`); flag menang atas env |
 | `--dev URL` | — | Buka dev server yang sudah jalan, bukan `web/dist` |
 | `--headless` | mati | Sajikan saja tanpa jendela, cetak URL-nya |
 
@@ -528,11 +530,21 @@ Opsi penting:
 | Flag | Default | Keterangan |
 | :--- | :--- | :--- |
 | `--backend` | `auto` | `auto` = default platform (`grim` Wayland, `mss` X11/Windows, `bettercam` Windows); `portal` opt-in untuk capture window lintas workspace |
+| `--output` | — | Nama monitor untuk `grim` (mis. `HDMI-A-1`), berguna di compositor tanpa `hyprctl`; di Hyprland tracker tetap mengikuti monitor game |
+| `--game-class` | default | Token class window game dipisah koma (default `steam_app_,wuthering,client-win64`; env `WUWA_GAME_CLASSES`) |
 | `--reader` | `auto` | `auto` memakai CTC bila model ada, `rapid` memaksa RapidOCR |
 | `--ctc-model` | `assets/models/...` | Path model alternatif (atau env `WUWA_CTC_MODEL`) |
 | `--fps` | `2` | 1–3 cukup; OCR CTC ~4 ms/frame |
 | `--frame` | otomatis | Pin scene, mis. `906` untuk Lahai (opsional; hanya relevan bila koordinat cocok ke beberapa layered map) |
 | `--debug` | mati | Tampilkan teks hasil OCR |
+
+Override class game juga bisa lewat environment tanpa mengubah flag:
+
+```bash
+WUWA_GAME_CLASSES="steam_app_,my-custom-class" python scripts/run_coord_tracker.py --fps 2
+python scripts/run_coord_tracker.py --game-class "my-custom-class"      # flag menang atas env
+python scripts/run_coord_tracker.py --output HDMI-A-1                 # paksa grim ke monitor ini
+```
 
 ### Anggaran CPU (ramah PC lemah)
 
@@ -609,7 +621,8 @@ beberapa KB per sesi).
 | UI belum dibangun | `cd web && npm install && npm run build`, lalu ulangi `python scripts/run_desktop.py` |
 | Ingin pakai browser saja | `python scripts/run_desktop.py --headless` lalu buka URL yang dicetak |
 | Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |
-| Game di monitor kedua, tracker `SEARCHING` | Sudah ditangani: visibility gate membaca monitor tempat game tampil dan `grim` diarahkan ke sana (`--output`), termasuk saat resolusinya beda (box OCR ikut disesuaikan). |
+| Game di monitor kedua, tracker `SEARCHING` | Sudah ditangani: visibility gate membaca monitor tempat game tampil dan `grim` diarahkan ke sana, termasuk saat resolusinya beda (box OCR ikut disesuaikan). Di compositor tanpa `hyprctl`, berikan `--output NAMA_MONITOR`. |
+| Tracker selalu `PAUSED` padahal game tampil | Class window game tidak cocok dengan daftar default. Cek `hyprctl clients -j` lalu jalankan dengan `--game-class TOKEN` (atau env `WUWA_GAME_CLASSES`). |
 | Video fullscreen stutter saat tracker jalan | Kamu memakai `--backend portal` di Hyprland: sesi screencast menyalin window di CPU. Pakai default (`grim`) atau taruh game di monitor lain. |
 | `portal did not respond` / DBus NoReply | Portal Hyprland macet; `systemctl --user restart xdg-desktop-portal-hyprland` lalu ulangi. |
 
