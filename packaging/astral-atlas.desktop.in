@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Astral Atlas
+GenericName=Wuthering Waves Live Map
+Comment=Live interactive map for Wuthering Waves with passive screen-capture tracking
+Exec=@EXEC@
+Path=@PATH@
+Icon=@ICON@
+Terminal=false
+Categories=Game;
+Keywords=wuwa;wuthering;waves;map;tracker;atlas;
+StartupNotify=true
+StartupWMClass=run_desktop.py
