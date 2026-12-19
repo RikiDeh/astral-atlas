@@ -222,7 +222,7 @@ def ensure_webkit_available() -> bool:
         import gi  # noqa: F401
         return True
     except ImportError:
-        return False
+        pass
     candidates: list[Path] = []
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
     for base in ("/usr/lib", "/usr/local/lib", "/usr/lib64"):

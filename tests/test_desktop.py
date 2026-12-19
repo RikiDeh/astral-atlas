@@ -150,3 +150,36 @@ def test_storage_path_is_per_user(desktop_script) -> None:
     path = desktop_script.default_storage_path()
     assert path.is_absolute()
     assert "astral" in str(path).lower() or "Astral" in str(path)
+
+
+def test_webkit_fallback_reaches_system_site_packages(
+    desktop_script, monkeypatch
+) -> None:
+    """A venv without PyGObject must still find the distro's ``gi`` module."""
+    import builtins
+    import sys
+
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    candidate = next(
+        (
+            f"{base}/{version}/site-packages"
+            for base in ("/usr/lib", "/usr/local/lib", "/usr/lib64")
+            if (Path(base) / version / "site-packages" / "gi").is_dir()
+        ),
+        None,
+    )
+    if candidate is None:
+        pytest.skip("PyGObject is not installed system-wide")
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != candidate])
+    monkeypatch.delitem(sys.modules, "gi", raising=False)
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        # Fail the first ``import gi`` exactly like a venv without PyGObject.
+        if name == "gi" and candidate not in sys.path:
+            raise ImportError("simulated: system site-packages not on sys.path")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    assert desktop_script.ensure_webkit_available() is True
+    assert candidate in sys.path
