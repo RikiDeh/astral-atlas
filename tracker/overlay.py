@@ -22,8 +22,8 @@ from dataclasses import dataclass
 from .paths import system_env
 
 #: Overlay window size (CSS pixels). Compact: status, coordinates, confidence.
-OVERLAY_WIDTH = 336
-OVERLAY_HEIGHT = 104
+OVERLAY_WIDTH = 360
+OVERLAY_HEIGHT = 400
 #: Gap from the monitor edge when the overlay is placed automatically.
 OVERLAY_MARGIN = 24
 #: Title used to find our window in the compositor's client list.

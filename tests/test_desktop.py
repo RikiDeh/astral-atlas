@@ -360,11 +360,14 @@ def test_overlay_controller_starts_positions_pins_and_stops(desktop_script, monk
     assert window.options["on_top"] is True
     assert window.options["focus"] is False
     assert window.options["screen"] is not None
-    # Position is relative to the second monitor: 2560 - 336 - 24 = 2200.
-    assert window.options["x"] == 2200
-    assert window.options["y"] == 24
+    # Position is relative to the second monitor (width minus overlay/margin).
+    expected_x = 2560 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN
+    assert window.options["x"] == expected_x
+    assert window.options["y"] == desktop_script.overlay_helpers.OVERLAY_MARGIN
     # Hyprland placement uses absolute layout coordinates.
-    assert placed == [(1920 + 2200, 24, desktop_script.overlay_helpers.OVERLAY_TITLE)]
+    assert placed == [
+        (1920 + expected_x, desktop_script.overlay_helpers.OVERLAY_MARGIN, desktop_script.overlay_helpers.OVERLAY_TITLE)
+    ]
     assert pinned == [desktop_script.overlay_helpers.OVERLAY_TITLE]
 
     # Starting again is a no-op.
@@ -395,7 +398,9 @@ def test_overlay_controller_falls_back_to_window_move_off_hyprland(desktop_scrip
     controller._target_rect = lambda: (desktop_script.overlay_helpers.Rect(0, 0, 1920, 1080), "eDP-1")  # type: ignore[method-assign]
     assert controller.start()["ok"] is True
     # GTK move() is the fallback when the compositor has no placement API.
-    assert created[0].moved == [(1920 - 336 - 24, 24)]
+    assert created[0].moved == [
+        (1920 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN, desktop_script.overlay_helpers.OVERLAY_MARGIN)
+    ]
     controller.stop()
 
 

@@ -2928,54 +2928,70 @@ time {
 
 /* ---------- Overlay window (?overlay=1) --------------------------------- */
 
-html:has(.overlay-hud),
-body:has(.overlay-hud) {
+html:has(.overlay-map),
+body:has(.overlay-map) {
   background: transparent;
 }
 
-.overlay-hud {
+.overlay-map {
   --overlay-tone: var(--brass);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  position: relative;
   height: 100dvh;
-  padding: 10px 14px 11px;
   overflow: hidden;
-  background: rgba(4, 16, 19, 0.9);
   border: 1px solid var(--line);
   border-radius: 6px;
+  background: #041013;
   color: var(--bone);
   font-family: var(--sans);
   user-select: none;
   -webkit-user-select: none;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
 }
 
-.overlay-hud--locked {
+.overlay-map--locked {
   --overlay-tone: var(--mint);
 }
 
-.overlay-hud--paused {
+.overlay-map--paused {
   --overlay-tone: var(--amber);
 }
 
-.overlay-hud--lost-lock {
+.overlay-map--lost-lock {
   --overlay-tone: var(--coral);
 }
 
-.overlay-hud--disconnected {
+.overlay-map--disconnected {
   --overlay-tone: var(--slate);
 }
 
-.overlay-hud__row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+.overlay-map__viewport {
+  position: absolute;
+  inset: 0;
+  background: #000;
 }
 
-.overlay-hud__dot {
+.overlay-map__viewport .leaflet-container {
+  background: #000;
+  font-family: var(--sans);
+}
+
+.overlay-map__head {
+  position: absolute;
+  z-index: 500;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  background: linear-gradient(rgba(4, 16, 19, 0.92), rgba(4, 16, 19, 0.55) 70%, transparent);
+}
+
+.overlay-map__dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -2983,48 +2999,129 @@ body:has(.overlay-hud) {
   box-shadow: 0 0 8px var(--overlay-tone);
 }
 
-.overlay-hud__state {
+.overlay-map__state {
   color: var(--overlay-tone);
   font-weight: 600;
 }
 
-.overlay-hud__link {
+.overlay-map__chart {
   margin-left: auto;
-  color: var(--muted);
-  font-size: 8px;
+  color: var(--bone-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 46%;
 }
 
-.overlay-hud__coords {
+.overlay-map__link {
+  color: var(--muted);
+  font-size: 7.5px;
+}
+
+.overlay-map__coords {
+  position: absolute;
+  z-index: 500;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: baseline;
-  gap: 18px;
+  gap: 14px;
+  padding: 7px 10px 8px;
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 22px;
+  font-size: 17px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  background: linear-gradient(transparent, rgba(4, 16, 19, 0.62) 35%, rgba(4, 16, 19, 0.94));
 }
 
-.overlay-hud__coords em {
-  margin-right: 5px;
+.overlay-map__coords em {
+  margin-right: 4px;
   font-family: var(--sans);
   font-style: normal;
   font-weight: 500;
-  font-size: 8.5px;
+  font-size: 7.5px;
   letter-spacing: 0.2em;
   color: var(--muted);
 }
 
-.overlay-hud__meter {
-  height: 2px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
+.overlay-map__conf {
+  margin-left: auto;
+  font-family: var(--sans);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--overlay-tone);
 }
 
-.overlay-hud__meter span {
-  display: block;
-  height: 100%;
-  background: var(--overlay-tone);
-  transition: width 0.2s ease;
+/* Live pin on the mini-map (smaller than the main map pin). */
+.leaflet-marker-icon.mini-live-shell {
+  background: none;
+  border: 0;
+}
+
+.mini-live {
+  --live: var(--mint);
+  position: relative;
+  width: 28px;
+  height: 28px;
+}
+
+.mini-live--searching {
+  --live: var(--brass-bright);
+}
+
+.mini-live--paused {
+  --live: var(--amber);
+}
+
+.mini-live--lost-lock {
+  --live: var(--coral);
+}
+
+.mini-live--disconnected {
+  --live: var(--slate);
+  opacity: 0.72;
+}
+
+.mini-live__pulse {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--live) 60%, transparent);
+  background: radial-gradient(
+    circle,
+    transparent 42%,
+    color-mix(in srgb, var(--live) 16%, transparent) 58%,
+    transparent 70%
+  );
+  animation: live-ping 2.7s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+.mini-live--paused .mini-live__pulse,
+.mini-live--disconnected .mini-live__pulse {
+  animation: none;
+  opacity: 0.35;
+}
+
+.mini-live__dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid var(--live);
+  background: radial-gradient(
+    circle at 36% 32%,
+    #ffffff 0 16%,
+    color-mix(in srgb, var(--live) 86%, white) 30%,
+    var(--live) 58%,
+    color-mix(in srgb, var(--live) 52%, #04211f) 100%
+  );
+  box-shadow:
+    0 0 0 2px rgba(2, 10, 11, 0.8),
+    0 0 10px color-mix(in srgb, var(--live) 70%, transparent);
 }

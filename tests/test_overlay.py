@@ -10,10 +10,14 @@ from tracker import overlay
 
 def test_overlay_position_sits_in_the_top_right() -> None:
     rect = overlay.Rect(x=0, y=0, width=1920, height=1080)
-    assert overlay.overlay_position(rect) == (1920 - 336 - 24, 24)
+    assert overlay.overlay_position(rect) == (
+        1920 - overlay.OVERLAY_WIDTH - overlay.OVERLAY_MARGIN, overlay.OVERLAY_MARGIN
+    )
     # Second monitor to the right of the first.
     rect = overlay.Rect(x=2560, y=0, width=1920, height=1080)
-    assert overlay.overlay_position(rect) == (2560 + 1920 - 336 - 24, 24)
+    assert overlay.overlay_position(rect) == (
+        2560 + 1920 - overlay.OVERLAY_WIDTH - overlay.OVERLAY_MARGIN, overlay.OVERLAY_MARGIN
+    )
 
 
 def test_overlay_position_stays_inside_a_tiny_monitor() -> None:

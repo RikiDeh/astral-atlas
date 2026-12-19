@@ -163,13 +163,16 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   (CLI `--help`/`--version`, OCR offline, server headless). Dependensi sistem
   (grim, WebKitGTK/PyGObject, portal/PipeWire/GStreamer) didokumentasikan dan
   tidak dibundel.
-- **FR-25:** Overlay HUD always-on-top opsional (`--overlay`,
+- **FR-25:** Overlay mini-map always-on-top opsional (`--overlay`,
   `--overlay-monitor`, `--overlay-click-through`, API `/api/overlay/*`): jendela
-  frameless kecil berisi state, X/Y, confidence; di Hyprland otomatis dipindah
-  ke kanan-atas monitor game dan di-pin; click-through meneruskan input ke game.
-  Tidak pernah menyentuh jendela game. Tersedia di kedua mode jendela native
-  (pywebview dan helper WebKitGTK system Python lewat protokol stdin/stdout);
-  tidak tersedia di mode `--browser`.
+  frameless 360×400 berisi peta ringkas Leaflet yang mengikuti pemain (chart
+  pindah otomatis ke pemilik posisi live, kamera berpusat pada pemain, zoom
+  ±2.400 px chart), marker terdekat (maks. 80), live pin berwarna state, serta
+  bar state/chart/koneksi dan koordinat X/Y + confidence. Di Hyprland otomatis
+  dipindah ke kanan-atas monitor game dan di-pin; click-through meneruskan input
+  ke game. Tidak pernah menyentuh jendela game. Tersedia di kedua mode jendela
+  native (pywebview dan helper WebKitGTK system Python lewat protokol
+  stdin/stdout); tidak tersedia di mode `--browser`.
 - **FR-26:** Dukungan ultrawide/pillarbox: `pillarbox_offsets` menghitung posisi
   HUD untuk 16:9/16:10/4:3 di tengah layar 21:9/32:9; band HUD tracker/portal
   melebar dan `CtcReader` memindai offset horizontal saat x=0 tidak yakin.

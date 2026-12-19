@@ -23,69 +23,15 @@ import type {
   TrackState,
   TrackerPayload,
 } from "./lib/types";
+import {
+  LEGACY_MAP_ALIASES,
+  buildMapForSource,
+  matchOnMap,
+  playerTargetChart,
+} from "./lib/mapMatch";
 
 const WS_STORAGE_KEY = "wuwa.wsUrl";
 const MAP_STORAGE_KEY = "wuwa.activeMap";
-
-/** Old Kuro region ids that map onto the appsample chart catalog. */
-const LEGACY_MAP_ALIASES: Record<string, string> = {
-  huanglong: "main",
-  jinzhou: "main",
-  blackshores: "main",
-  overworld: "main",
-  laguna: "rinascita",
-  lowervault: "vault",
-  qiqiu: "septimont",
-  roysurface: "roya",
-  darkplain: "dimmr",
-  mengshutianluo: "simulacrum",
-  timeriftruins: "tethys",
-};
-
-/** Project the raw HUD coordinate through a chart's HUD -> pixel affine. */
-function projectHud(
-  region: MapRegion,
-  world: { x: number; y: number } | null | undefined,
-): { x: number; y: number } | null {
-  if (!world || !region.hudToChart) return null;
-  const { A, t } = region.hudToChart;
-  const x = A[0][0] * world.x + A[0][1] * world.y + t[0];
-  const y = A[1][0] * world.x + A[1][1] * world.y + t[1];
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  if (x < 0 || y < 0 || x > region.width || y > region.height) return null;
-  return { x, y };
-}
-
-/** Place a tracker payload on a display map using its member-region offsets. */
-function matchOnMap(
-  region: MapRegion,
-  payload: TrackerPayload | null,
-): { x: number; y: number } | null {
-  if (!payload) return null;
-  const matches = payload.matches ?? [];
-  for (const member of region.members) {
-    const match = matches.find((item) => item.region === member.region);
-    if (match) {
-      return { x: match.x + member.offsetX, y: match.y + member.offsetY };
-    }
-    // Backward compatibility with a tracker that does not publish matches yet.
-    if (
-      matches.length === 0 &&
-      payload.region === member.region &&
-      payload.x !== null &&
-      payload.y !== null
-    ) {
-      return {
-        x: payload.x + member.offsetX,
-        y: payload.y + member.offsetY,
-      };
-    }
-  }
-  // Older tracker payloads without chart matches still carry the raw HUD
-  // coordinate; place it with the chart's published affine.
-  if (matches.length === 0) return projectHud(region, payload.world);
-  return null;
-}
 
 function storedMapId(): string | null {
   try {
@@ -426,16 +372,7 @@ function AtlasApp() {
 
   // Map every source region (e.g. jinzhou) to the display map that owns it
   // (huanglong), so following the player lands on the big map.
-  const mapForSource = useMemo(() => {
-    const lookup = new Map<string, string>();
-    for (const item of regions) {
-      lookup.set(item.region, item.region);
-      for (const member of item.members) {
-        if (!lookup.has(member.region)) lookup.set(member.region, item.region);
-      }
-    }
-    return lookup;
-  }, [regions]);
+  const mapForSource = useMemo(() => buildMapForSource(regions), [regions]);
 
   // Following is explicit: the chart changes only when the player asks to
   // follow ("Follow player" / "Center me"), never silently while they browse
@@ -443,13 +380,8 @@ function AtlasApp() {
   // player's current region, even when the old chart also contains the
   // coordinate (layered maps overlap).
   const playerTarget = useCallback(
-    (current: TrackerPayload | null, _activeId: string | null): string | null => {
-      if (current === null) return null;
-      const matches = current.matches ?? [];
-      const source = current.region ?? matches[0]?.region ?? null;
-      if (!source) return null;
-      return mapForSource.get(source) ?? null;
-    },
+    (current: TrackerPayload | null, _activeId: string | null): string | null =>
+      playerTargetChart(current, mapForSource),
     [mapForSource],
   );
 

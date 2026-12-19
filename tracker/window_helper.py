@@ -36,8 +36,8 @@ PR_SET_PDEATHSIG = 1
 #: Prefix for protocol lines on stdout; keeps GTK/WebKit chatter out of it.
 PROTOCOL_PREFIX = "@@astral@@"
 #: Overlay window defaults, matching ``tracker/overlay.py``.
-OVERLAY_WIDTH = 336
-OVERLAY_HEIGHT = 104
+OVERLAY_WIDTH = 360
+OVERLAY_HEIGHT = 400
 OVERLAY_TITLE = "Astral Atlas Overlay"
 
 

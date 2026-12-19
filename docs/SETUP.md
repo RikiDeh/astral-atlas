@@ -577,10 +577,10 @@ mengembalikan path pustaka asli. Tanpa ini, `hyprctl` gagal dengan
 
 Diuji manual: jendela helper WebKitGTK dari bundle terpasang (class
 `AstralAtlas`, storage di `~/.local/share/astral-atlas`), overlay helper
-(`--overlay`: jendela 336×104 frameless, floating + pinned di monitor game,
-click-through on), `--browser` memanggil `xdg-open`, `--doctor` lolos di bundle
-Debian 12, tracker `--backend grim` berjalan dengan `hyprctl`/`grim` dari
-bundle, installer default/custom/upgrade/uninstall/purge, dan
+(`--overlay`: jendela 360×400 mini-map frameless, floating + pinned di monitor
+game, click-through on), `--browser` memanggil `xdg-open`, `--doctor` lolos di
+bundle Debian 12, tracker `--backend grim` berjalan dengan `hyprctl`/`grim`
+dari bundle, installer default/custom/upgrade/uninstall/purge, dan
 `desktop-file-validate` menerima entri launcher.
 
 **Batasan:**
@@ -623,9 +623,11 @@ jadi tidak perlu menghafal perintah terminal.
 - Di luar kedua host itu (mis. `npm run build` statis dibuka langsung) panel
   menampilkan perintah CLI manual sebagai gantinya.
 
-### Overlay HUD always-on-top (opsional)
+### Overlay mini-map always-on-top (opsional)
 
-Aplikasi desktop bisa membuka jendela HUD kecil di kanan-atas monitor game:
+Aplikasi desktop bisa membuka **mini-map** mengikuti pemain di kanan-atas
+monitor game (jendela frameless 360×400), jadi tidak perlu bolak-balik ke
+jendela utama:
 
 ```bash
 python scripts/run_desktop.py --overlay                 # buka overlay saat start
@@ -634,8 +636,19 @@ python scripts/run_desktop.py --overlay-monitor HDMI-A-1
 ```
 
 Atau nyalakan dari panel kiri **HUD overlay** → **Show overlay** (hanya muncul
-di aplikasi desktop). Isi overlay: status tracker, koordinat X/Y, dan bar
-confidence; URL `?overlay=1` merender HUD ringkas itu.
+di aplikasi desktop). Isi overlay (`?overlay=1`):
+
+- **Peta ringkas** (Leaflet, tile WebP yang sama dengan aplikasi) yang
+  otomatis pindah ke chart pemilik posisi live dan selalu memusat pada pemain,
+  dengan zoom yang menampilkan ±2.400 px chart di sekitar pemain.
+- **Marker terdekat** (maks. 80 dalam radius tampilan) supaya tetap ringan di
+  chart 13.000+ marker.
+- **Live pin** dengan warna state (`LOCKED` mint, `SEARCHING` brass, `PAUSED`
+  amber, `LOST_LOCK` coral, `DISCONNECTED` slate).
+- Bar atas: state tracker, nama chart aktif, status koneksi. Bar bawah:
+  koordinat HUD X/Y dan persentase confidence.
+
+Catatan:
 
 - Di Hyprland jendela overlay otomatis di-pin (`hl.dsp.window.pin`) dan
   dipindah ke kanan-atas monitor game lewat `hyprctl`; di compositor lain
