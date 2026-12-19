@@ -71,14 +71,22 @@ REFERENCE_SIZE = (1920, 1080)
 
 
 def hud_band(frame_size: tuple[int, int]) -> tuple[int, int, int, int]:
-    """``(x, y, width, height)`` of the HUD coordinate band for ``frame_size``."""
+    """``(x, y, width, height)`` of the HUD coordinate band for ``frame_size``.
+
+    Ultrawide windows can pillarbox a 16:9 image; the band then has to reach
+    the readout right of the black bar. It starts at x=0 and is widened by the
+    largest pillarbox offset so one crop covers both layouts.
+    """
     width, height = (int(value) for value in frame_size)
     sy = height / REFERENCE_SIZE[1]
-    sx = width / REFERENCE_SIZE[0]
+    base = max(1, int(BAND_X1 * width / REFERENCE_SIZE[0]))
+    from tracker.geometry import pillarbox_offsets
+
+    shift = max(pillarbox_offsets(width, height), default=0)
     return (
         0,
         int(BAND_Y[0] * sy),
-        max(1, int(BAND_X1 * sx)),
+        min(width, base + shift),
         max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
     )
 

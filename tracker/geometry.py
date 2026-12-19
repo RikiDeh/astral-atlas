@@ -188,6 +188,32 @@ def ensure_inside(region: Region, screen: Size) -> Region:
     return region
 
 
+#: Standard game aspect ratios a borderless window may letterbox/pillarbox to.
+PILLARBOX_ASPECTS: tuple[float, ...] = (16 / 9, 16 / 10, 4 / 3)
+
+
+def pillarbox_offsets(width: int, height: int) -> tuple[int, ...]:
+    """Left offsets where a narrower game image could sit inside a wider screen.
+
+    An ultrawide monitor running the game borderless either fills the screen
+    (HUD at x=0) or centers a 16:9/16:10/4:3 image, pushing the bottom-left
+    HUD readout right by the width of the black bar. These are the only
+    horizontal positions the readout can occupy in the pillarboxed case.
+    """
+    if width <= 0 or height <= 0:
+        return ()
+    if width / height <= PILLARBOX_ASPECTS[0] + 0.01:
+        return ()
+    offsets: list[int] = []
+    for aspect in PILLARBOX_ASPECTS:
+        content_w = int(round(height * aspect))
+        if content_w < width:
+            left = (width - content_w) // 2
+            if left > 0 and left not in offsets:
+                offsets.append(left)
+    return tuple(offsets)
+
+
 def parse_region(value: str) -> Region:
     """Parse ``"x,y,w,h"`` or ``"x,y wxh"`` (grim style) into a Region."""
     text = value.strip().replace("x", ",").replace(" ", ",")

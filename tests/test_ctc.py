@@ -84,6 +84,67 @@ def test_readout_box_is_bottom_anchored() -> None:
     assert readout_box((0, 0)) is None
 
 
+def test_pillarbox_offsets_only_apply_to_ultrawide() -> None:
+    from tracker.geometry import pillarbox_offsets
+
+    assert pillarbox_offsets(1920, 1080) == ()
+    assert pillarbox_offsets(2560, 1440) == ()
+    # 21:9 and 32:9: 16:9, 16:10 and 4:3 centered images all shift the HUD.
+    assert pillarbox_offsets(3440, 1440) == (440, 568, 760)
+    assert pillarbox_offsets(5120, 1440) == (1280, 1408, 1600)
+    assert pillarbox_offsets(2560, 1080) == (320, 416, 560)
+    assert pillarbox_offsets(0, 0) == ()
+
+
+def _ultrawide_frame(size: tuple[int, int], content_w: int):
+    """Place the real readout of the 1080p sample at the game's HUD position."""
+    import cv2
+
+    sample = ROOT / "assets" / "sample_screen.png"
+    image = cv2.imread(str(sample))
+    if image is None:
+        return None
+    readout = image[1054 : 1054 + 24, 0:240]
+    width, height = size
+    content_x = (width - content_w) // 2
+    scale = min(content_w / 1600.0, height / 900.0)
+    strip_h = max(8, int(round(20 * scale)))
+    strip_w = max(16, strip_h * 10)
+    top = int(round(height - (900 - 878) * scale))
+    canvas = np.zeros((height, width, 3), dtype=np.uint8)
+    scaled = cv2.resize(readout, (strip_w, strip_h), interpolation=cv2.INTER_CUBIC)
+    x_end = min(width, content_x + strip_w)
+    canvas[top : top + strip_h, content_x:x_end] = scaled[:, : x_end - content_x]
+    return canvas
+
+
+@pytest.mark.skipif(not DEFAULT_MODEL.is_file(), reason="CTC model not fetched")
+@pytest.mark.parametrize(
+    ("size", "content_w", "readout_x"),
+    [
+        ((3440, 1440), 3440, 0),  # native 21:9 HUD at the left edge
+        ((3440, 1440), 2560, 440),  # 16:9 pillarboxed in 21:9
+        ((5120, 1440), 2560, 1280),  # 16:9 pillarboxed in 32:9
+        ((2560, 1080), 2560, 0),  # native 21:9 at 1080p
+        ((2560, 1080), 1920, 320),  # 16:9 pillarboxed in 21:9 at 1080p
+    ],
+)
+def test_read_finds_the_readout_on_ultrawide(size, content_w, readout_x) -> None:
+    """Ultrawide screens either stretch the HUD or pillarbox the game."""
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("cv2")
+    frame = _ultrawide_frame(size, content_w)
+    if frame is None:
+        pytest.skip("sample screenshot missing")
+    reader = CtcReader(DEFAULT_MODEL, size)
+    reader.warmup()
+    read = reader.read(frame, (0, 0))
+    assert read.coord is not None
+    assert read.coord.x == -6996.0
+    assert read.coord.y in (-723.0, -733.0)
+    assert reader.readout_x == readout_x
+
+
 def test_prepare_input_pads_and_resizes() -> None:
     crop = np.full((20, 100, 3), 40, dtype=np.uint8)
     out = prepare_input(crop)

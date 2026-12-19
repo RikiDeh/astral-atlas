@@ -82,6 +82,16 @@ def readout_box(
     return top, strip, max(16, strip * 10)
 
 
+REFERENCE_ASPECT = REFERENCE_WIDTH / REFERENCE_HEIGHT
+
+
+def _readout_offsets(frame_size: tuple[int, int]) -> tuple[int, ...]:
+    """Horizontal offsets to scan: x=0 first, then pillarbox positions."""
+    from tracker.geometry import pillarbox_offsets
+
+    return pillarbox_offsets(frame_size[0], frame_size[1])
+
+
 def prepare_input(crop: np.ndarray, *, interp: int = cv2.INTER_LINEAR) -> np.ndarray:
     """Mirror upstream ``PrepareCtcRoi``: left 10:1 strip → 320x32 BGR."""
     if crop.ndim == 2:
@@ -234,6 +244,8 @@ class CtcReader:
         self._input = self._session.get_inputs()[0].name
         self._frame_size = (int(frame_size[0]), int(frame_size[1]))
         self._box = readout_box(self._frame_size)
+        #: Horizontal offset of the last successful read (pillarboxed ultrawide).
+        self.readout_x = 0
         self._blank = np.zeros((1, 3, INPUT_HEIGHT, INPUT_WIDTH), dtype=np.float32)
 
     def warmup(self) -> None:
@@ -251,6 +263,7 @@ class CtcReader:
             return False
         self._frame_size = size
         self._box = readout_box(size)
+        self.readout_x = 0
         return True
 
     def _run(self, bgr: np.ndarray) -> np.ndarray:
@@ -260,24 +273,15 @@ class CtcReader:
         tensor[0, 2] = bgr[:, :, 0] * (1.0 / 255.0)
         return self._session.run(None, {self._input: tensor})[0][0]
 
-    def read(
-        self, band_bgr: np.ndarray, origin: tuple[int, int] = (0, 0)
-    ) -> BandRead:
-        if self._box is None:
-            return BandRead(None, "", "", 0.0)
-        top, strip, crop_w = self._box
-        y0 = top - origin[1]
-        x0 = -origin[0]
-        if y0 < 0 or x0 < 0 or y0 + strip > band_bgr.shape[0]:
-            return BandRead(None, "", "", 0.0)
-
-        # The nominal box comes from a reference layout; the game's UI scale
-        # and the chat line above the readout can shift the text by a few
-        # pixels. Scan a small vertical window and vote per field: each crop
-        # yields X, Y and Z, and the most common value per field wins, weighted
-        # by confidence. The leading minus of X is the fragile part (a grey
-        # channel often drops it while min(R,G,B) keeps it), so combining many
-        # crops is far safer than trusting a single best-looking read.
+    def _scan_at(
+        self,
+        band_bgr: np.ndarray,
+        x0: int,
+        y0: int,
+        strip: int,
+        crop_w: int,
+    ) -> tuple[list[tuple[tuple[int, int, int], float]], str, float]:
+        """OCR one horizontal position across the small vertical shift window."""
         votes: list[tuple[tuple[int, int, int], float]] = []
         last_text, last_prob = "", 0.0
         agreed = False
@@ -320,9 +324,12 @@ class CtcReader:
                     break
             if agreed:
                 break
+        return votes, last_text, last_prob
 
-        if not votes:
-            return BandRead(None, last_text, "", last_prob)
+    def _vote_fields(
+        self, votes: list[tuple[tuple[int, int, int], float]]
+    ) -> tuple[tuple[int, int, int], float]:
+        """Majority vote per field weighted by confidence; returns (triple, conf)."""
 
         def field_vote(index: int) -> tuple[int, float]:
             weights: dict[int, float] = {}
@@ -336,7 +343,66 @@ class CtcReader:
         z, _ = field_vote(2)
         total = sum(prob for _, prob in votes)
         confidence = min(1.0, (xw + yw) / (2.0 * total / 3.0)) if total else 0.0
-        text = f"{x},{y},{z}"
+        return (x, y, z), confidence
+
+    def read(
+        self, band_bgr: np.ndarray, origin: tuple[int, int] = (0, 0)
+    ) -> BandRead:
+        if self._box is None:
+            return BandRead(None, "", "", 0.0)
+        top, strip, crop_w = self._box
+        y0 = top - origin[1]
+        x0 = -origin[0]
+        if y0 < 0 or x0 < 0 or y0 + strip > band_bgr.shape[0]:
+            return BandRead(None, "", "", 0.0)
+
+        # The nominal box comes from a reference layout; the game's UI scale
+        # and the chat line above the readout can shift the text by a few
+        # pixels. Scan a small vertical window and vote per field: each crop
+        # yields X, Y and Z, and the most common value per field wins, weighted
+        # by confidence. The leading minus of X is the fragile part (a grey
+        # channel often drops it while min(R,G,B) keeps it), so combining many
+        # crops is far safer than trusting a single best-looking read.
+        #
+        # Ultrawide screens may pillarbox a 16:9/16:10 image; the readout then
+        # sits right of the black bar. x=0 is always tried first and settles
+        # the common case; the pillarbox offsets are only scanned when x=0 is
+        # missing or weak, and the most confident position wins.
+        positions = (0, *_readout_offsets(self._frame_size))
+        # Candidate: (offset, triple, confidence, votes, canonical_text).
+        # Overlapping pillarbox offsets produce suffix crops of the same line
+        # ("723,-231,0" instead of "-6996,-723,-231") that also read with high
+        # confidence, so the longest complete readout wins, then confidence,
+        # then the number of agreeing votes.
+        best: tuple[int, tuple[int, int, int], float, int, str] | None = None
+        last_text, last_prob = "", 0.0
+        for offset in positions:
+            if x0 + offset + crop_w > band_bgr.shape[1]:
+                continue
+            votes, text, prob = self._scan_at(
+                band_bgr, x0 + offset, y0, strip, crop_w
+            )
+            last_text, last_prob = text, prob
+            if not votes:
+                continue
+            triple, confidence = self._vote_fields(votes)
+            canonical = f"{triple[0]},{triple[1]},{triple[2]}"
+            candidate = (offset, triple, confidence, len(votes), canonical)
+            if best is None or (len(canonical), confidence, len(votes)) > (
+                len(best[4]),
+                best[2],
+                best[3],
+            ):
+                best = candidate
+            # Native layout (offset 0) at the upstream bar: no need to scan
+            # the pillarbox positions, keeping the 1080p path at ~1 ms.
+            if offset == 0 and confidence >= MIN_CONFIDENCE:
+                break
+
+        if best is None:
+            return BandRead(None, last_text, "", last_prob)
+        readout_x, (x, y, z), confidence, _votes, text = best
+        self.readout_x = readout_x
         if confidence < MIN_FALLBACK_CONFIDENCE:
             return BandRead(None, text, "", confidence)
         return BandRead(

@@ -106,6 +106,11 @@ def test_hud_band_matches_the_tracker_geometry() -> None:
     assert (x, y) == (0, 1373)
     assert y + height <= 1440
     assert width == int(440 * 2560 / 1920)
+    # Ultrawide widens the band to cover a pillarboxed 16:9 readout.
+    x, y, width, height = hud_band((3440, 1440))
+    assert x == 0
+    assert width == int(440 * 3440 / 1920) + 760
+    assert x + width <= 3440
 
 
 def test_portal_backend_availability_is_boolean() -> None:
