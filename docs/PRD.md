@@ -167,7 +167,9 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   `--overlay-monitor`, `--overlay-click-through`, API `/api/overlay/*`): jendela
   frameless kecil berisi state, X/Y, confidence; di Hyprland otomatis dipindah
   ke kanan-atas monitor game dan di-pin; click-through meneruskan input ke game.
-  Tidak pernah menyentuh jendela game.
+  Tidak pernah menyentuh jendela game. Tersedia di kedua mode jendela native
+  (pywebview dan helper WebKitGTK system Python lewat protokol stdin/stdout);
+  tidak tersedia di mode `--browser`.
 - **FR-26:** Dukungan ultrawide/pillarbox: `pillarbox_offsets` menghitung posisi
   HUD untuk 16:9/16:10/4:3 di tengah layar 21:9/32:9; band HUD tracker/portal
   melebar dan `CtcReader` memindai offset horizontal saat x=0 tidak yakin.
@@ -195,8 +197,9 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   distro (Arch/Debian/Fedora/openSUSE); `--browser` membuka UI di browser sistem
   (xdg-open dengan env bersih); `--version` di desktop dan tracker;
   `tracker/window_helper.py` membuka jendela WebKitGTK lewat `python3` distro
-  bila `gi` tidak cocok dengan Python bundle. Semua spawn proses sistem
-  memakai `tracker.paths.system_env()` agar `LD_LIBRARY_PATH` bundle tidak bocor.
+  bila `gi` tidak cocok dengan Python bundle, termasuk overlay HUD. Semua spawn
+  proses sistem memakai `tracker.paths.system_env()` agar `LD_LIBRARY_PATH`
+  bundle tidak bocor.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
@@ -248,9 +251,11 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   portabel `astral-atlas-0.7.0-linux-x86_64.tar.gz` (~199 MB, build Debian 12,
   glibc ≥ 2.36) + `.sha256`, installer `packaging/install.sh` (pasang/upgrade/
   uninstall/purge, tanpa root, data pengguna dipertahankan), `--doctor`,
-  `--browser`, helper WebKitGTK system Python, `--version`, dan perbaikan
-  isolasi `LD_LIBRARY_PATH` untuk proses sistem. Panduan pengguna Linux:
-  `docs/INSTALL.md`; panduan build/rilis: `docs/SETUP.md`.
+  `--browser`, helper WebKitGTK system Python (termasuk overlay HUD),
+  `--version`, lisensi MIT (`LICENSE`), workflow CI + rilis GitHub
+  (`.github/workflows/`), dan perbaikan isolasi `LD_LIBRARY_PATH` untuk proses
+  sistem. Panduan pengguna Linux: `docs/INSTALL.md`; panduan build/rilis:
+  `docs/SETUP.md`.
 - **Post-MVP:** minimap rotasi (non-Locked North).
 
 ---

@@ -93,8 +93,9 @@ komponen yang dipakai atau diunduh saat setup.
 
 Catatan penting:
 
-- **Tidak ada lisensi tunggal untuk repo ini** (belum ada file `LICENSE`); jika
-  ingin mempublikasikan kode, tambahkan `LICENSE` yang sesuai sebelum rilis.
+- **Lisensi kode repo:** MIT (lihat `LICENSE`). Model CTC (GPL-3.0) dan aset
+  game (hak cipta Kuro Games, pemakaian pribadi) tidak tercakup lisensi MIT
+  tersebut dan tetap mengikuti syarat masing-masing seperti tabel di atas.
 - **Bundle Linux** hanya untuk penggunaan pribadi. Jangan mendistribusikan ulang
   gambar peta, marker, atau ikon game di dalamnya. Model CTC di bundle berasal
   dari IMAO (GPL-3.0); jika bundle dibagikan, sertakan sumber dan lisensinya.

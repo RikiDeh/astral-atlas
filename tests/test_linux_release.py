@@ -256,6 +256,7 @@ def test_build_release_archive_contents_and_checksum(tmp_path) -> None:
         assert f"{top}/install.sh" in names
         assert f"{top}/README.txt" in names
         assert f"{top}/VERSION" in names
+        assert f"{top}/LICENSE" in names
         assert f"{top}/AstralAtlas/AstralAtlas" in names
         assert f"{top}/icons/hicolor/256x256/apps/astral-atlas.png" in names
         install = tar.getmember(f"{top}/install.sh")
@@ -335,3 +336,10 @@ def test_docs_cover_the_linux_release() -> None:
     setup = (ROOT / "docs" / "SETUP.md").read_text(encoding="utf-8")
     assert "build_release.py" in setup
     assert "system_env" in setup
+
+
+def test_release_archive_documents_the_mit_license() -> None:
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert license_text.startswith("MIT License")
+    bundle_readme = (ROOT / "packaging" / "README-BUNDLE.txt").read_text(encoding="utf-8")
+    assert "docs/ASSETS.md" in bundle_readme

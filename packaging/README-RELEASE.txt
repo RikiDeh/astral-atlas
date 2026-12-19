@@ -2,8 +2,12 @@ Astral Atlas — Linux release archive
 ====================================
 
 This archive contains the self-contained Astral Atlas onedir bundle
-(AstralAtlas/), the desktop icons and install.sh. It does not need the source
-repository, a virtualenv, Node.js, or root access.
+(AstralAtlas/), the desktop icons, install.sh and LICENSE. It does not need the
+source repository, a virtualenv, Node.js, or root access.
+
+License: the Astral Atlas source code is MIT (see LICENSE). The bundled OCR
+model coord_ctc_v1.onnx is GPL-3.0 (IMAO), and the game marker/tile assets are
+copyright Kuro Games for personal use; see LICENSE and docs/ASSETS.md.
 
 Install:
     tar -xzf astral-atlas-<versi>-linux-<arch>.tar.gz

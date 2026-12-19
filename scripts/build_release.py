@@ -114,6 +114,9 @@ def stage_release(
         readme = RELEASE_README
     shutil.copy2(readme, stage / "README.txt")
     (stage / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+    license_file = root / "LICENSE"
+    if license_file.is_file():
+        shutil.copy2(license_file, stage / "LICENSE")
     icons_source = root / "packaging" / "icons"
     if not icons_source.is_dir():
         icons_source = ICONS_DIR
@@ -125,6 +128,7 @@ def release_layout_problems(stage: Path) -> list[str]:
         "install.sh",
         "README.txt",
         "VERSION",
+        "LICENSE",
         f"{BUNDLE_NAME}/{BUNDLE_NAME}",
         f"{BUNDLE_NAME}/_internal/web/dist/index.html",
         f"{BUNDLE_NAME}/_internal/web/dist/regions.json",

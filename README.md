@@ -32,9 +32,11 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
     tersedia. `AstralAtlas --doctor` memeriksa sesi, capture, jendela, browser
     cadangan, dan aset dengan hint paket per distro. `--browser` menjadi fallback
     eksplisit, dan bila `gi` tidak cocok dengan Python bundle, jendela native
-    dibuka lewat `tracker/window_helper.py` dengan `python3` sistem. Bug
-    `LD_LIBRARY_PATH` bundle yang bocor ke `hyprctl`/`grim`/`xdg-open`/system
-    Python sudah diperbaiki (`tracker/paths.py:system_env`). Panduan pengguna:
+    (termasuk overlay HUD) dibuka lewat `tracker/window_helper.py` dengan
+    `python3` sistem. Bug `LD_LIBRARY_PATH` bundle yang bocor ke
+    `hyprctl`/`grim`/`xdg-open`/system Python sudah diperbaiki
+    (`tracker/paths.py:system_env`). Kode berlisensi MIT (`LICENSE`); CI +
+    rilis GitHub ada di `.github/workflows/`. Panduan pengguna:
     `docs/INSTALL.md`.
   - **Windows:** backend `bettercam`/`mss` sudah punya unit test (normalisasi BGRA, kotak region inklusif), tetapi live test Windows tetap ditunda karena tidak ada mesin Windows.
 

@@ -107,9 +107,12 @@ Urutan yang dicoba saat `astral-atlas` dijalankan:
 1. **pywebview bawaan bundle** (jendela WebKitGTK, termasuk opsi `--overlay`).
 2. **Helper WebKitGTK sistem** (`tracker/window_helper.py`) dijalankan dengan
    `python3` distro bila `gi` tidak cocok dengan Python di dalam bundle. Jendela
-   tetap native; overlay tidak tersedia di mode ini.
+   tetap native, termasuk overlay HUD (`--overlay` / tombol **Show overlay** di
+   panel *Capture process*): helper membuat jendela frameless always-on-top,
+   `hyprctl` memindahkan + mem-pin-nya ke monitor game, dan click-through memakai
+   `Gdk.Window.set_pass_through`.
 3. **`--browser`** — buka UI di browser sistem (xdg-open). Tidak butuh WebKitGTK
-   atau PyGObject sama sekali.
+   atau PyGObject sama sekali. Overlay hanya tersedia di jendela native.
 
 ```bash
 astral-atlas --browser        # paksa mode browser
@@ -150,14 +153,38 @@ game, injeksi DLL, input automation, atau hook.
 | :--- | :--- |
 | `WebKitGTK/PyGObject tidak ditemukan` | Pasang paket WebKitGTK + PyGObject (tabel di atas), lalu jalankan `astral-atlas --doctor`. Sementara itu pakai `astral-atlas --browser`. |
 | Jendela tidak muncul saat dibuka dari menu | Jalankan `astral-atlas` dari terminal untuk melihat pesan; atau `astral-atlas --doctor`. Bila `notify-send` terpasang, kegagalan juga muncul sebagai notifikasi. |
-| `--overlay` tidak muncul di mode helper | Overlay butuh pywebview bawaan bundle. Pasang WebKitGTK/PyGObject yang cocok dengan Python sistem, atau pakai jendela utama tanpa overlay. |
+| `--overlay` tidak muncul | Overlay butuh jendela native (pywebview atau helper WebKitGTK); di mode `--browser` overlay memang tidak tersedia. Di mode helper, jendela overlay diposisikan/di-pin lewat `hyprctl` di Hyprland; di compositor lain overlay muncul mengambang di tengah. |
 | Tracker `PAUSED` saat game di workspace lain | Itu perilaku yang diinginkan: capture Wayland hanya melihat layar yang tampil. Gate `hyprctl` menghentikan capture agar hemat CPU. |
 | `--backend portal` gagal | Pasang xdg-desktop-portal + backend compositor, PipeWire, GStreamer `pipewiresrc`, dan system `python3` dengan `dbus` + PyGObject. |
 | `glibc` terlalu lama (`GLIBC_2.36 not found`) | Bundle dibangun di Debian 12 untuk glibc ≥ 2.36. Perbarui distro atau minta build untuk distro Anda. |
 | `xdg-open`/browser tidak terbuka | Pastikan `xdg-utils` terpasang; `--headless` mencetak URL untuk dibuka manual. |
+| Overlay tidak bisa di-drag | Drag bekerja di jendela overlay; saat click-through aktif, matikan dulu lewat tombol **Click-through** di jendela utama. |
 | Port UI bentrok | Aplikasi otomatis memilih port bebas berikutnya; origin tetap `127.0.0.1` dan hanya loopback. |
 
-## 8. Catatan rilis & lisensi
+## 8. Publikasi & CI (untuk maintainer)
+
+Repo ini menyertakan workflow GitHub Actions di `.github/workflows/`:
+
+- `ci.yml` — `ruff check .`, `pytest -q` di Python 3.11–3.13, `bash -n` +
+  `shellcheck` untuk `packaging/install.sh`, tes installer, dan build UI Vite.
+- `release-linux.yml` — dipicu tag `v*` (atau manual): mengambil aset runtime
+  dari sumber publik (`fetch_ctc_model.py`, `import_kuro_assets.py`,
+  `update_appsample_assets.py --run`, `npm run build`), membangun arsip di
+  container Debian 12 lewat `scripts/build_release.py`, smoke test
+  install/uninstall di HOME sementara, mengunggah artefak, dan melampirkan
+  `.tar.gz` + `.sha256` ke GitHub Release.
+
+Langkah rilis manual (tanpa CI):
+
+```bash
+git tag -a v0.7.0 -m "Astral Atlas 0.7.0"
+git push origin master v0.7.0
+```
+
+Lisensi kode: MIT (`LICENSE`). Model CTC GPL-3.0 dan aset game Kuro Games
+tetap terikat lisensinya masing-masing (lihat [`docs/ASSETS.md`](ASSETS.md)).
+
+## 9. Catatan rilis & lisensi
 
 - Bundle Linux berisi aset marker/tile pihak ketiga (Kuro Games) dan model CTC
   (GPL-3.0, dari IMAO) — ditujukan untuk penggunaan pribadi. Rincian sumber dan

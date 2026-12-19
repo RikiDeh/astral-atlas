@@ -576,10 +576,12 @@ mengembalikan path pustaka asli. Tanpa ini, `hyprctl` gagal dengan
    `/markers/main.json`, tile WebP, ikon PNG, dan `/app-config.json`.
 
 Diuji manual: jendela helper WebKitGTK dari bundle terpasang (class
-`AstralAtlas`, storage di `~/.local/share/astral-atlas`), `--browser` memanggil
-`xdg-open`, `--doctor` lolos di bundle Debian 12, tracker `--backend grim`
-berjalan dengan `hyprctl`/`grim` dari bundle, installer default/custom/upgrade/
-uninstall/purge, dan `desktop-file-validate` menerima entri launcher.
+`AstralAtlas`, storage di `~/.local/share/astral-atlas`), overlay helper
+(`--overlay`: jendela 336×104 frameless, floating + pinned di monitor game,
+click-through on), `--browser` memanggil `xdg-open`, `--doctor` lolos di bundle
+Debian 12, tracker `--backend grim` berjalan dengan `hyprctl`/`grim` dari
+bundle, installer default/custom/upgrade/uninstall/purge, dan
+`desktop-file-validate` menerima entri launcher.
 
 **Batasan:**
 
@@ -588,8 +590,13 @@ uninstall/purge, dan `desktop-file-validate` menerima entri launcher.
   Fedora 36+); arsitektur mengikuti build (x86_64). Belum ada cross-build
   Windows `.exe` atau bundle Windows (status Windows tetap eksperimental/belum
   diuji live).
-- Overlay `--overlay` butuh pywebview bawaan bundle; di mode helper system
-  Python overlay dilewati dengan peringatan.
+- Overlay `--overlay`/tombol *Show overlay* jalan di kedua mode jendela native:
+  pywebview bawaan bundle dan helper system Python (`window_helper.py`). Di mode
+  helper, shell berkomunikasi lewat protokol JSON per baris di stdin/stdout
+  (`HelperChannel`, prefix `@@astral@@`); helper membuat `Gtk.Window` frameless
+  + keep-above, click-through memakai `Gdk.Window.set_pass_through`, dan
+  `hyprctl` tetap memindahkan + mem-pin overlay ke monitor game. Overlay tidak
+  tersedia di mode `--browser`.
 - Tracker anak dijalankan dengan `cwd` = home, jadi `config.json` tidak dibaca
   dari repo; letakkan `~/config.json` bila membutuhkan override config.
 - Uninstall bundle manual cukup hapus foldernya; instalasi lewat `install.sh`
