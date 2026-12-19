@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -93,7 +94,19 @@ def main() -> None:
     sys.path.insert(0, str(ROOT))
     from tracker.coordinates import RegionMeta
 
-    wgg = json.loads((CACHE / "alignments.json").read_text())
+    # alignments.json is an optional cross-check from the wuthering.gg SIFT
+    # pass (scripts/align_appsample.py). It needs wgg_data.json, which is not
+    # derived by the public updater, so a fresh checkout may not have it; the
+    # region alignment below only needs the charts and the Kuro reference maps.
+    wgg_path = CACHE / "alignments.json"
+    wgg: dict[str, Any] = {}
+    if wgg_path.is_file():
+        try:
+            loaded = json.loads(wgg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                wgg = loaded
+        except (ValueError, OSError):
+            wgg = {}
     out: dict[str, object] = {}
     for slug, region in REFERENCE_REGION.items():
         meta = RegionMeta.from_file(MAPS / f"{region}_meta.json")
