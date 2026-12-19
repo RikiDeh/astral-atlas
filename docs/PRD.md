@@ -162,6 +162,21 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   `_MEIPASS` terpusat di `tracker/paths.py`; smoke test dari `/tmp` (CLI,
   OCR offline, server headless). Dependensi sistem (grim, WebKitGTK/PyGObject,
   portal/PipeWire/GStreamer) didokumentasikan dan tidak dibundel.
+- **FR-25:** Overlay HUD always-on-top opsional (`--overlay`,
+  `--overlay-monitor`, `--overlay-click-through`, API `/api/overlay/*`): jendela
+  frameless kecil berisi state, X/Y, confidence; di Hyprland otomatis dipindah
+  ke kanan-atas monitor game dan di-pin; click-through meneruskan input ke game.
+  Tidak pernah menyentuh jendela game.
+- **FR-26:** Dukungan ultrawide/pillarbox: `pillarbox_offsets` menghitung posisi
+  HUD untuk 16:9/16:10/4:3 di tengah layar 21:9/32:9; band HUD tracker/portal
+  melebar dan `CtcReader` memindai offset horizontal saat x=0 tidak yakin.
+- **FR-27:** Hotkey quick-mark `Q`: menandai/membatalkan marker terdekat dari
+  posisi live (radius mengikuti lebar chart) dengan toast singkat; diabaikan
+  saat mengetik di input.
+- **FR-28:** Alur update aset: `scripts/update_appsample_assets.py` mengunduh
+  metadata appsample dari sumber publik (marker bundle + mirror, markerNames,
+  bundle JS situs untuk config peta, nama region, kategori marker) dan bisa
+  menjalankan seluruh pipeline; tabel lisensi di `docs/ASSETS.md`.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
@@ -200,14 +215,16 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
 - **Phase 5 (Mode Koordinat HUD):** ✅ selesai. OCR CTC `X,Y,Z` → affine per chart appsample, 15 chart + 15.547 marker, tile WebP, detektor palet dibuang.
 - **Phase 6 (Aplikasi Desktop & Efisiensi):** ✅ selesai di mesin dev. Jendela native pywebview + API kontrol loopback, backend capture `auto` (default platform; portal opt-in), OpenCV 1 thread, frame-diff skip, early-exit voting CTC.
-- **Phase 7 (Rilis Lintas Platform):** sebagian selesai. Launcher Linux + ikon
-  Astral Atlas (`scripts/install_launcher.py`) dan bundle Linux onedir
-  PyInstaller (`scripts/build_bundle.py`, 510 MB) sudah dibuat dan diuji dari
-  `/tmp` (termasuk OCR offline, server headless, jendela WebKitGTK, start
-  backend `mss`). Belum diuji/ditunda: bundle Windows `.exe`, live X11 `mss`,
-  live multi-monitor, overlay always-on-top, alur update aset, hotkey
-  quick-mark, dan ultrawide.
-- **Post-MVP:** quick-mark hotkey, dukungan ultrawide, minimap rotasi.
+- **Phase 7 (Rilis Lintas Platform):** selesai di Linux, Windows live test
+  ditunda. Launcher Linux + ikon (`scripts/install_launcher.py`), bundle Linux
+  onedir PyInstaller (`scripts/build_bundle.py`, 510 MB), `mss` X11 diuji live
+  (Xwayland rootful), multi-monitor diuji live dengan output virtual Hyprland,
+  overlay always-on-top + click-through (`--overlay`, `tracker/overlay.py`),
+  dukungan ultrawide/pillarbox (`pillarbox_offsets`, band HUD melebar), hotkey
+  quick-mark (`Q`), dan alur update aset (`scripts/update_appsample_assets.py`,
+  `docs/ASSETS.md`). Unit test `bettercam`/`mss` Windows ada; live Windows,
+  bundle `.exe`, dan uji dua monitor fisik belum dilakukan.
+- **Post-MVP:** minimap rotasi (non-Locked North).
 
 ---
 
@@ -216,7 +233,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - Aset diperoleh secara lokal oleh pengguna (stitching sendiri atau asset pack terpisah yang diunduh saat setup).
 - Data marker memakai sumber komunitas open-source (mis. `Arikatsu/WutheringWaves_Data` atau JSON publik) lewat script adapter.
 - **Action item:** cek lisensi setiap sumber data komunitas sebelum dipakai atau didokumentasikan. Marker, ikon, dan metadata di dalamnya bisa saja turunan aset game.
-- Bundle Linux bersifat untuk penggunaan pribadi dan tidak boleh mendistribusikan ulang aset game di dalamnya. Model CTC berasal dari IMAO (GPL-3.0); RapidOCR tidak disertakan di bundle. Periksa lisensi dependensi Python sebelum redistribusi.
+- Bundle Linux bersifat untuk penggunaan pribadi dan tidak boleh mendistribusikan ulang aset game di dalamnya. Model CTC berasal dari IMAO (GPL-3.0); RapidOCR tidak disertakan di bundle. Periksa lisensi dependensi Python sebelum redistribusi. Rincian sumber dan lisensi tiap komponen ada di `docs/ASSETS.md`.
 - Dokumentasi repo menyertakan disclaimer: proyek ini tidak berafiliasi dengan Kuro Games.
 
 ---

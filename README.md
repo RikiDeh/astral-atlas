@@ -6,15 +6,22 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 ## Dokumentasi
 - [Product Requirements Document (PRD)](docs/PRD.md)
 - [Setup, Kalibrasi & Troubleshooting](docs/SETUP.md)
+- [Aset, Update & Lisensi](docs/ASSETS.md)
 
 ## Status
 - **Phase 0–4:** selesai — capture pasif, kalibrasi, CV engine, WebSocket bridge, dan web UI Leaflet.
 - **Phase 5 (mode OCR koordinat):** selesai — HUD `X,Y,Z` dibaca model CTC 1 MB, dipetakan ke 15 chart appsample dengan affine terkalibrasi; 15.547 marker + ikon appsample.
 - **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (default platform; portal opt-in) sehingga Windows/X11 ikut jalan. `localStorage` bertahan antar-launch (port UI stabil + storage persisten).
-- **Phase 7 (sebagian selesai):**
+- **Phase 7 (selesai, kecuali uji live Windows):**
   - **Launcher Linux + ikon Astral Atlas:** `scripts/install_launcher.py` memasang `.desktop` + ikon hicolor 16–512 px/SVG ke `~/.local/share`, sehingga aplikasi bisa dibuka dari menu/rofi tanpa terminal; `--uninstall` menghapusnya.
   - **Bundle Linux onedir (PyInstaller):** `scripts/build_bundle.py` membangun `dist/AstralAtlas/` (510 MB / 536 MB blok disk) berisi UI `web/dist`, model CTC 1 MB, manifest/mask chart, dan helper portal; tanpa `assets/maps`, cache chart appsample, atau RapidOCR. Diuji dari salinan `/tmp`: `--help`, `--run-tracker --help`, HTTP headless (15 region, marker, tile WebP, ikon), OCR offline -> `LOCKED mengzhou`, jendela WebKitGTK terbuka, dan backend `mss` start.
-  - **Belum diuji/ditunda:** live Windows, live X11 `mss`, uji live multi-monitor, overlay always-on-top, alur update aset, hotkey quick-mark, dan ultrawide.
+  - **X11 `mss` live:** diuji di sesi X11 nyata (Xwayland rootful + jendela GTK): `capture_test.py --backend mss` menangkap frame 1828×513 dalam 2,5–6 ms, dan `--output <nama-monitor>` memilih monitor.
+  - **Multi-monitor live:** dengan output virtual Hyprland kedua, `game_visible` mendeteksi game di monitor lain, `grim`/`mss` berpindah monitor (`select_output`), dan OCR mengikuti resolusi monitor baru.
+  - **Overlay always-on-top (opsional):** `--overlay` atau tombol **Show overlay** di panel kiri membuka jendela HUD kecil (state, X/Y, confidence) di kanan-atas monitor game; di Hyprland otomatis di-pin di atas game, dan mode **click-through** meneruskan input ke game. `?overlay=1` merender HUD ringkas.
+  - **Ultrawide:** HUD di layar 21:9/32:9 terbaca baik saat game full-width maupun pillarbox 16:9/16:10/4:3 (band HUD melebar dan reader memindai offset pillarbox).
+  - **Hotkey quick-mark:** tombol `Q` menandai/membatalkan marker terdekat dari posisi live (radius mengikuti lebar chart) dengan toast singkat.
+  - **Alur update aset + lisensi:** `scripts/update_appsample_assets.py` menyegarkan metadata appsample dari sumber publik dan bisa menjalankan seluruh pipeline; rincian sumber/lisensi ada di `docs/ASSETS.md`.
+  - **Windows:** backend `bettercam`/`mss` sudah punya unit test (normalisasi BGRA, kotak region inklusif), tetapi live test Windows tetap ditunda karena tidak ada mesin Windows.
 
 **Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
 
@@ -29,9 +36,7 @@ pip install -e ".[dev,desktop]"
 
 # 1. Ambil aset (sekali; semuanya git-ignored)
 python scripts/import_kuro_assets.py --region all --workers 12   # ikon marker
-python scripts/import_appsample.py                              # decode marker bundle
-python scripts/fetch_appsample_tiles.py                         # tile chart appsample
-python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
+python scripts/update_appsample_assets.py --run                 # metadata + pipeline appsample
 python scripts/fetch_ctc_model.py                               # model OCR 1 MB
 
 # 2. Build UI sekali, jalankan aplikasinya, lalu pasang launcher menu/rofi
@@ -39,6 +44,10 @@ cd web && npm install && npm run build && cd ..
 python scripts/run_desktop.py
 python scripts/install_launcher.py     # .desktop + ikon; --uninstall untuk menghapus
 ```
+
+Setelah patch game, cukup jalankan ulang
+`python scripts/update_appsample_assets.py --run` lalu `cd web && npm run build`.
+Detail sumber data, langkah manual, dan lisensi: `docs/ASSETS.md`.
 
 `run_desktop.py` menyajikan `web/dist` di `127.0.0.1` (port tetap 17500) lalu
 membuka jendela native: WebKitGTK di Linux, WebView2 di Windows, WKWebView di
@@ -122,9 +131,7 @@ automation.
 ```bash
 # 1. Ambil aset (sekali; semuanya masuk folder git-ignored)
 python scripts/import_kuro_assets.py --region all --workers 12   # ikon marker
-python scripts/import_appsample.py                              # decode marker bundle
-python scripts/fetch_appsample_tiles.py                         # tile chart appsample
-python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
+python scripts/update_appsample_assets.py --run                 # metadata + pipeline appsample
 
 # 2. Ambil model OCR koordinat 1 MB (sekali; GPL-3.0, tidak di-commit)
 python scripts/fetch_ctc_model.py
@@ -232,5 +239,6 @@ cd web && npm run build          # TypeScript + Vite production build
 ## Catatan Aset & Keamanan
 - Gambar peta, tile hasil generate, marker, ikon, `regions.json`, `config.json`, `web/dist`, `build/`, dan `dist/` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan aset secara lokal.
 - Tracker hanya membaca piksel layar lewat API OS; tidak membuka proses game, tidak membaca memori, dan tidak mengirim input.
+- Setelah patch game: `python scripts/update_appsample_assets.py --run` lalu `cd web && npm run build`. Sumber data, langkah manual, dan lisensi lengkap ada di `docs/ASSETS.md`.
 - Bundle Linux hanya untuk penggunaan pribadi: jangan mendistribusikan ulang gambar peta, marker, atau ikon game di dalamnya. Model CTC dari IMAO berlisensi GPL-3.0; RapidOCR tidak disertakan dalam bundle. Periksa lisensi dependensi Python sebelum redistribusi.
 - Proyek ini tidak berafiliasi dengan Kuro Games. Semua aset game adalah hak cipta pemiliknya.

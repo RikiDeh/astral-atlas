@@ -29,10 +29,10 @@ Backend capture yang didukung:
 
 | Platform | Backend | Status |
 | :--- | :--- | :--- |
-| Wayland wlroots (Hyprland/Sway) | `grim` | Diuji penuh |
-| Linux X11 | `mss` | Diuji lewat unit test; butuh sesi X11 untuk live |
-| Windows 10/11 | `bettercam` → fallback `mss` | Implementasi best-effort, belum diuji di Windows |
-| GNOME/KDE Wayland | `portal` | Belum diimplementasikan (pesan error jelas) |
+| Wayland wlroots (Hyprland/Sway) | `grim` | Diuji penuh (termasuk pindah monitor) |
+| Linux X11 | `mss` | Diuji live di sesi X11 (Xwayland rootful): capture + `--output <monitor>` |
+| Windows 10/11 | `bettercam` → fallback `mss` | Unit test lengkap; live test ditunda (tanpa mesin Windows) |
+| GNOME/KDE Wayland | `portal` | Diuji di Hyprland; compositor lain best-effort |
 
 Cek backend yang terdeteksi:
 
@@ -230,6 +230,18 @@ Catatan penting:
 
 Aset **tidak** masuk repo (`assets/`, `web/public/tiles/`, dan
 `web/public/markers/` di-ignore). Sediakan gambar peta sendiri.
+
+### Update aset setelah patch game
+
+```bash
+python scripts/update_appsample_assets.py --check   # cek metadata tanpa menulis
+python scripts/update_appsample_assets.py --run     # metadata + pipeline penuh
+python scripts/update_appsample_assets.py --run --from-step 4  # mulai dari build web
+```
+
+`--run` menjalankan: decode marker -> unduh tile/stitch chart -> align chart ke
+HUD -> `build_web_regions.py --all`. Sumber data, langkah manual (model CTC,
+ikon Kuro, preview wgg), dan **tabel lisensi** ada di `docs/ASSETS.md`.
 
 ### Tile Leaflet
 
@@ -537,6 +549,52 @@ jadi tidak perlu menghafal perintah terminal.
 - Di luar kedua host itu (mis. `npm run build` statis dibuka langsung) panel
   menampilkan perintah CLI manual sebagai gantinya.
 
+### Overlay HUD always-on-top (opsional)
+
+Aplikasi desktop bisa membuka jendela HUD kecil di kanan-atas monitor game:
+
+```bash
+python scripts/run_desktop.py --overlay                 # buka overlay saat start
+python scripts/run_desktop.py --overlay --overlay-click-through
+python scripts/run_desktop.py --overlay-monitor HDMI-A-1
+```
+
+Atau nyalakan dari panel kiri **HUD overlay** → **Show overlay** (hanya muncul
+di aplikasi desktop). Isi overlay: status tracker, koordinat X/Y, dan bar
+confidence; URL `?overlay=1` merender HUD ringkas itu.
+
+- Di Hyprland jendela overlay otomatis di-pin (`hl.dsp.window.pin`) dan
+  dipindah ke kanan-atas monitor game lewat `hyprctl`; di compositor lain
+  overlay tampil sebagai jendela floating biasa (Wayland tidak mengizinkan
+  klien memposisikan window sendiri, jadi bisa muncul di tengah).
+- **Click-through** memakai `Gdk.Window.set_pass_through`, sehingga klik dan
+  ketikan diteruskan ke game. Matikan lagi lewat panel atau
+  `POST /api/overlay/click-through {"clickThrough": false}`.
+- Overlay tidak pernah menyentuh jendela game; ia hanya membaca WebSocket
+  tracker yang sama.
+- API loopback: `GET /api/overlay/status`, `POST /api/overlay/start|stop|click-through`
+  (hanya `127.0.0.1`, POST menolak origin asing).
+
+### Hotkey quick-mark
+
+Tekan **Q** (tanpa Ctrl/Alt/Meta, bukan saat mengetik di kolom input) untuk
+menandai marker terdekat dari posisi live sebagai *found*, atau membatalkannya
+kalau sudah ditandai. Radius pencarian mengikuti lebar chart
+(`quickMarkRadius`: 60–240 px chart), marker terdekat yang dipilih, lalu muncul
+toast singkat berisi nama dan jarak. Shortcut ini bekerja di panel mana pun dan
+tidak mengubah peta aktif.
+
+### Ultrawide & multi-monitor
+
+- Layar 21:9/32:9 didukung untuk dua kemungkinan: game full-width (HUD di
+  x=0) atau pillarbox 16:9/16:10/4:3 di tengah. Band HUD melebar sesuai offset
+  pillarbox, dan `CtcReader` memindai offset itu saat x=0 tidak yakin. Diuji
+  dengan frame sintetis 3440×1440, 5120×1440, dan 2560×1080.
+- Multi-monitor di Hyprland: `game_visible()` melaporkan nama monitor yang
+  menampilkan game, lalu `grim`/`mss` diarahkan ke monitor itu
+  (`select_output`) dan ukuran band/OCR mengikuti resolusinya. Diuji live
+  dengan output virtual kedua; uji dengan dua monitor fisik masih ditunda.
+
 ### Marker layer
 
 Marker dibaca per chart dari `/markers/<slug>.json` (daftar chart di
@@ -582,22 +640,19 @@ chart appsample. Dot berada di posisi asli; minimap tidak dicocokkan ke peta.
 
 ```bash
 python scripts/import_kuro_assets.py --region all --workers 12   # ikon marker
-python scripts/import_appsample.py                              # decode marker bundle
-python scripts/fetch_appsample_tiles.py                         # tile chart + mosaic
-python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
+python scripts/update_appsample_assets.py --run                 # metadata + pipeline appsample
 python scripts/fetch_ctc_model.py                               # model OCR
 ```
 
 `import_kuro_assets.py` mengunduh ikon marker Kuro + data IMAO ke `assets/`
-(git-ignored). `fetch_appsample_tiles.py` mengunduh tile appsample dan
-menjahitnya menjadi mosaic per peta di `assets/appsample_cache/charts/`.
-`build_web_regions.py --all` lalu menulis 15 chart appsample (**Huanglong**,
-Tethys' Deep, **Rinascita**, Riccioli Islands, Vault Underground, Beohr Waters,
-Avinoleum, Septimont, Fabricatorium of the Deep, Sanguis Plateaus, Lahai Roi,
-Frostlands Surface, Dimmr Plains, Mengzhou, Simulacrum Nexus) lengkap dengan
-tile pyramid WebP, daftar marker per chart, dan `web/public/regions.json`
-(label, grup, affine `hudToChart`). `fetch_ctc_model.py` mengunduh model OCR
-1 MB dari IMAO (GPL-3.0) ke `assets/models/`; model **tidak** ikut di-commit.
+(git-ignored). `update_appsample_assets.py --run` menyegarkan metadata dari
+sumber publik appsample lalu menjalankan `import_appsample.py` (decode marker),
+`fetch_appsample_tiles.py` (unduh tile + stitch mosaic di
+`assets/appsample_cache/charts/`), `align_appsample_regions.py` (affine chart ->
+HUD), dan `build_web_regions.py --all` (tile WebP, marker, `regions.json`,
+manifest tracker). `fetch_ctc_model.py` mengunduh model OCR 1 MB dari IMAO
+(GPL-3.0) ke `assets/models/`; model **tidak** ikut di-commit. Detail sumber
+dan lisensi: `docs/ASSETS.md`.
 
 Proyeksi HUD memakai affine `hudToChart` per chart yang diturunkan dari
 alignment chart appsample; kalibrasi skala in-game IMAO
@@ -717,6 +772,11 @@ beberapa KB per sesi).
 | Menu/rofi tidak menemukan Astral Atlas | Jalankan `python scripts/install_launcher.py`, pastikan `~/.local/share/applications/astral-atlas.desktop` lolos `desktop-file-validate`, lalu refresh menu desktop |
 | Bundle gagal membuka jendela (`WebKitGTK/PyGObject tidak ditemukan`) | Pasang `webkit2gtk-4.1` + `python-gobject` untuk Python 3.14 sistem; atau jalankan `AstralAtlas --headless` dan buka URL-nya |
 | `--reader rapid` gagal di bundle | RapidOCR sengaja tidak dibundel; gunakan default CTC (model sudah ada di `_internal/assets/models/`) |
+| Overlay muncul di tengah layar (bukan kanan-atas) | Wayland tidak mengizinkan klien memposisikan window sendiri; di Hyprland overlay dipindah otomatis lewat `hyprctl`. Di compositor lain, drag manual (frameless, easy-drag) |
+| Overlay menutupi klik ke game | Nyalakan **Click-through** di panel HUD overlay atau jalankan dengan `--overlay-click-through` |
+| `Q` tidak menandai apa pun | Butuh posisi live (state `LOCKED`/`PAUSED`) dan marker dalam radius; cek toast yang muncul. Tidak aktif saat fokus di kolom input |
+| `update_appsample_assets.py` gagal parse | Situs appsample berubah struktur bundle JS; lihat pesan error dan perbarui parser di `scripts/update_appsample_assets.py` (tes: `tests/test_update_assets.py`) |
+| HUD ultrawide tidak terbaca (pillarbox) | Pastikan game berjalan borderless 16:9/16:10/4:3 di tengah; tracker memindai offset pillarbox otomatis |
 | Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |
 | Game di monitor kedua, tracker `SEARCHING` | Sudah ditangani: visibility gate membaca monitor tempat game tampil dan `grim` diarahkan ke sana, termasuk saat resolusinya beda (box OCR ikut disesuaikan). Di compositor tanpa `hyprctl`, berikan `--output NAMA_MONITOR`. |
 | Tracker selalu `PAUSED` padahal game tampil | Class window game tidak cocok dengan daftar default. Cek `hyprctl clients -j` lalu jalankan dengan `--game-class TOKEN` (atau env `WUWA_GAME_CLASSES`). |
@@ -770,9 +830,9 @@ Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang di
 
 ## 11. Langkah Berikutnya
 
-- **Uji lintas platform:** jalankan `run_desktop.py` di Windows (WebView2 + `bettercam`/`mss`) dan X11 (`mss`) di mesin asli; catat lock rate dan false-lock. Uji live multi-monitor (termasuk beda resolusi) masih ditunda.
+- **Uji live Windows:** jalankan `run_desktop.py` di Windows (WebView2 + `bettercam`/`mss`) di mesin asli; unit test backend sudah ada, live test belum. Uji live multi-monitor dengan dua monitor fisik juga masih ditunda.
 - **Bundle Windows:** siapkan build PyInstaller/WebView2 untuk Windows bila ada mesin uji; bundle Linux onedir sudah tersedia lewat `scripts/build_bundle.py`.
-- **Overlay always-on-top** di atas jendela game (opsional), dengan mode click-through.
-- **Alur update aset** saat patch game mengubah peta/HUD, adapter data marker komunitas, dan dukungan multi-bahasa.
-- **Quick-mark hotkey & dukungan ultrawide** (opsional).
+- **Overlay:** uji click-through di compositor selain Hyprland; saat ini penempatan otomatis dan pin hanya di Hyprland (di tempat lain overlay floating biasa).
+- **Alur update aset:** `scripts/update_appsample_assets.py` sudah tersedia; tambahkan adapter data marker komunitas baru bila perlu dan catat lisensinya di `docs/ASSETS.md`.
+- **Rotasi minimap (non-Locked North):** belum didukung (di luar MVP).
 - Profil CPU/RAM di 1080p dan 1440p saat bermain aktif; tuning `--fps` per kelas perangkat.
