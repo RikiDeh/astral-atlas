@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import http.server
+import itertools
 import json
 import os
 import shutil
@@ -54,6 +55,8 @@ from tracker.paths import bundle_root, system_env  # noqa: E402
 DIST = bundle_root() / "web" / "dist"
 APP_NAME = "Astral Atlas · WuWa Live"
 APP_TITLE = "Astral Atlas"
+#: Prefix for protocol lines from ``tracker/window_helper.py``.
+HELPER_PREFIX = "@@astral@@"
 
 
 #: Preferred UI port. A stable origin keeps ``localStorage`` (found marks, the
@@ -373,6 +376,213 @@ def browser_mode(
     return 0
 
 
+class HelperChannel:
+    """Line protocol to ``tracker/window_helper.py`` (system Python).
+
+    The helper owns the main window and, on request, the compact HUD overlay.
+    The shell writes one JSON object per line to the helper's stdin and reads
+    prefixed JSON replies from its stdout, so the overlay works even when the
+    bundle's pywebview cannot import ``gi``. Replies are matched by ``id`` with
+    a timeout; helper stderr is forwarded to ours so GTK warnings stay visible.
+    """
+
+    def __init__(self, process: subprocess.Popen[str], prefix: str) -> None:
+        self.process = process
+        self.prefix = prefix
+        self._responses: dict[str, dict[str, Any]] = {}
+        self._events: dict[str, threading.Event] = {}
+        self._ready = False
+        self._lock = threading.Lock()
+        self._closed = False
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._forward_stderr, daemon=True).start()
+
+    def _read_stdout(self) -> None:
+        stream = self.process.stdout
+        if stream is None:
+            return
+        for raw in stream:
+            line = raw.strip()
+            if not line.startswith(self.prefix):
+                continue
+            try:
+                payload = json.loads(line[len(self.prefix) :])
+            except ValueError:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("event") == "ready":
+                with self._lock:
+                    self._ready = True
+                    event = self._events.get("ready")
+                if event is not None:
+                    event.set()
+                continue
+            request_id = payload.get("id")
+            if isinstance(request_id, str):
+                with self._lock:
+                    self._responses[request_id] = payload
+                    event = self._events.get(request_id)
+                if event is not None:
+                    event.set()
+
+    def _forward_stderr(self) -> None:
+        stream = self.process.stderr
+        if stream is None:
+            return
+        for raw in stream:
+            line = raw.rstrip("\n")
+            if line:
+                print(f"helper: {line}", file=sys.stderr, flush=True)
+
+    def wait_ready(self, timeout: float = 10.0) -> bool:
+        """Wait for the helper's ready line; bail out if it exits first.
+
+        The ready line can arrive before this call (the reader thread starts
+        in ``__init__``), so the flag is checked under the lock rather than
+        relying on an event that may have been created too late.
+        """
+        with self._lock:
+            if self._ready:
+                return True
+            event = self._events.setdefault("ready", threading.Event())
+        deadline = time.monotonic() + max(0.0, timeout)
+        while time.monotonic() < deadline:
+            if event.wait(0.05):
+                return True
+            with self._lock:
+                if self._ready:
+                    return True
+            if self.process.poll() is not None:
+                with self._lock:
+                    return self._ready
+        return self._ready
+
+    def request(
+        self, payload: dict[str, Any], timeout: float = 6.0
+    ) -> dict[str, Any] | None:
+        if self._closed:
+            return None
+        request_id = f"r{next(_COUNTER)}"
+        message = {**payload, "id": request_id}
+        event = threading.Event()
+        with self._lock:
+            self._events[request_id] = event
+        try:
+            assert self.process.stdin is not None
+            self.process.stdin.write(json.dumps(message) + "\n")
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            return None
+        if not event.wait(timeout):
+            return None
+        with self._lock:
+            response = self._responses.pop(request_id, None)
+            self._events.pop(request_id, None)
+        return response
+
+    def close(self) -> None:
+        self._closed = True
+        with contextlib.suppress(Exception):
+            if self.process.stdin is not None:
+                self.process.stdin.close()
+
+
+class HelperOverlayWindow:
+    """Overlay handle backed by the helper protocol, shaped like a window.
+
+    ``OverlayController`` only needs ``events.shown``, ``move`` and ``destroy``;
+    this adapter forwards them to the helper and records click-through state so
+    ``OverlayController.status()`` reports what the helper actually applied.
+    """
+
+    def __init__(
+        self,
+        channel: HelperChannel,
+        title: str,
+        url: str,
+        *,
+        width: int,
+        height: int,
+        x: int = 0,
+        y: int = 0,
+        click_through: bool = False,
+    ) -> None:
+        self.channel = channel
+        self.title = title
+        self.url = url
+        self.width = width
+        self.height = height
+        self.x = x
+        self.y = y
+        self.click_through = click_through
+        self.destroyed = False
+        self.events = _HelperEvents()
+        self.pass_through_applied = False
+        response = channel.request(
+            {
+                "cmd": "overlay-start",
+                "url": url,
+                "title": title,
+                "width": width,
+                "height": height,
+                "x": x,
+                "y": y,
+                "clickThrough": click_through,
+            }
+        )
+        if response is None or not response.get("ok"):
+            raise RuntimeError(
+                (response or {}).get("error", "helper tidak merespons")
+                if isinstance(response, dict)
+                else "helper tidak merespons"
+            )
+        self.pass_through_applied = bool(response.get("passThrough"))
+        self.events.shown.set()
+
+    def move(self, x: int, y: int) -> None:
+        self.x, self.y = int(x), int(y)
+        self.channel.request({"cmd": "overlay-move", "x": self.x, "y": self.y})
+
+    def set_pass_through(self, enabled: bool) -> bool:
+        response = self.channel.request(
+            {"cmd": "overlay-click-through", "enabled": bool(enabled)}
+        )
+        if response is None:
+            return False
+        self.pass_through_applied = bool(response.get("passThrough"))
+        return self.pass_through_applied
+
+    def destroy(self) -> None:
+        if self.destroyed:
+            return
+        self.destroyed = True
+        self.channel.request({"cmd": "overlay-stop"})
+
+
+class _HelperEvents:
+    """Minimal stand-in for pywebview's ``window.events`` namespace."""
+
+    def __init__(self) -> None:
+        self.shown = _ShownEvent()
+
+
+class _ShownEvent:
+    """Minimal stand-in for pywebview's ``window.events.shown``."""
+
+    def __init__(self) -> None:
+        self._set = False
+
+    def set(self) -> None:
+        self._set = True
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self._set
+
+
+_COUNTER = itertools.count(1)
+
+
 def window_helper_command(
     python: str,
     script: Path,
@@ -406,10 +616,20 @@ def run_window_helper(
     control: TrackerControl,
     overlay: OverlayController,
     server: AppServer | None = None,
+    *,
+    start_overlay: bool = False,
 ) -> int:
-    """Run the helper window process and clean up when it closes."""
+    """Run the helper window process, wire its overlay channel and clean up."""
     try:
-        process = subprocess.Popen(command, env=system_env())
+        process = subprocess.Popen(
+            command,
+            env=system_env(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
     except OSError as exc:
         print(f"error: gagal membuka jendela helper WebKitGTK: {exc}", file=sys.stderr)
         control.shutdown()
@@ -417,6 +637,44 @@ def run_window_helper(
             with contextlib.suppress(Exception):
                 server.shutdown()
         return 1
+
+    channel = HelperChannel(process, HELPER_PREFIX)
+    if channel.wait_ready(timeout=10.0):
+        def factory(title: str, url: str, **options: Any) -> HelperOverlayWindow:
+            return HelperOverlayWindow(
+                channel,
+                title,
+                url,
+                width=int(options.get("width", overlay.width)),
+                height=int(options.get("height", overlay.height)),
+                x=int(options.get("x", 0)),
+                y=int(options.get("y", 0)),
+                click_through=overlay.click_through,
+            )
+
+        overlay.attach(
+            factory,
+            screens_provider=lambda: [
+                _ScreenRect(rect.x, rect.y, rect.width, rect.height)
+                for rect in overlay_helpers.monitor_rects()
+            ],
+        )
+        if start_overlay:
+            def open_helper_overlay() -> None:
+                result = overlay.start()
+                if not result.get("ok"):
+                    print(
+                        f"peringatan: overlay gagal dibuka: {result.get('error', '-')}",
+                        file=sys.stderr,
+                    )
+
+            threading.Thread(target=open_helper_overlay, daemon=True).start()
+    else:
+        print(
+            "peringatan: helper WebKitGTK tidak mengirim sinyal siap; overlay dimatikan.",
+            file=sys.stderr,
+        )
+
     try:
         code = process.wait()
     except KeyboardInterrupt:
@@ -429,6 +687,7 @@ def run_window_helper(
             code = 0
     finally:
         overlay.stop()
+        channel.close()
         control.shutdown()
         if server is not None:
             with contextlib.suppress(Exception):
@@ -437,6 +696,16 @@ def run_window_helper(
         print(f"error: jendela helper WebKitGTK keluar dengan kode {code}", file=sys.stderr)
         return 1
     return 0
+
+
+class _ScreenRect:
+    """pywebview-like screen object built from a Hyprland monitor rect."""
+
+    def __init__(self, x: int, y: int, width: int, height: int) -> None:
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
 
 
 def overlay_url(url: str) -> str:
@@ -599,6 +868,14 @@ class OverlayController:
         window = self._window
         if window is None:
             return False
+        # Helper-window overlays (system WebKitGTK) own the GTK window on the
+        # other side of the pipe, so they expose set_pass_through() directly.
+        direct = getattr(window, "set_pass_through", None)
+        if callable(direct):
+            try:
+                return bool(direct(enabled))
+            except Exception:  # noqa: BLE001 - helper may have exited
+                return False
         native = getattr(window, "native", None)
         try:
             return bool(self._pass_through(native, enabled))
@@ -763,15 +1040,11 @@ def main(argv: list[str] | None = None) -> int:
         helper = find_webkit_python() if sys.platform.startswith("linux") else None
         if helper is not None:
             python, script, detail = helper
-            if args.overlay:
-                print(
-                    "peringatan: --overlay butuh pywebview; overlay dilewati "
-                    "di mode helper WebKitGTK sistem.",
-                    file=sys.stderr,
-                )
             print(f"jendela  : {detail} via {python}", flush=True)
             command = window_helper_command(python, script, url)
-            return run_window_helper(command, control, overlay, server)
+            return run_window_helper(
+                command, control, overlay, server, start_overlay=args.overlay
+            )
         if not has_webview:
             message = (
                 "error: pywebview belum terpasang.\n"

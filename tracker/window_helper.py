@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal WebKitGTK window used when the bundled pywebview cannot reach ``gi``.
+"""Minimal WebKitGTK windows used when the bundled pywebview cannot reach ``gi``.
 
 The PyInstaller bundle embeds CPython 3.11 (built in Debian 12 for broad glibc
 compatibility). A distro's PyGObject extension is compiled for that distro's
@@ -8,10 +8,15 @@ when both versions match. When it does not, the desktop shell runs this helper
 with the system ``python3`` (which already owns the matching ``gi`` and
 WebKitGTK typelibs) and points it at the local UI URL.
 
+The helper owns the main window and, on demand, the compact HUD overlay. The
+desktop shell drives the overlay with JSON lines on stdin and reads prefixed
+JSON replies on stdout (see ``scripts/run_desktop.py``), so the overlay works
+without pywebview: GTK gives frameless/keep-above, ``hyprctl`` still places and
+pins it, and click-through uses ``Gdk.Window.set_pass_through``.
+
 It deliberately uses only the standard library plus PyGObject/GTK 3/WebKit2,
-because it runs outside the frozen environment. Only the main window is
-supported; the optional overlay needs pywebview and stays unavailable in this
-mode. The helper exits when its parent process exits.
+because it runs outside the frozen environment. The helper exits when its
+parent process exits.
 """
 
 from __future__ import annotations
@@ -19,13 +24,21 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import json
 import os
 import signal
 import sys
+import threading
 import warnings
 from pathlib import Path
 
 PR_SET_PDEATHSIG = 1
+#: Prefix for protocol lines on stdout; keeps GTK/WebKit chatter out of it.
+PROTOCOL_PREFIX = "@@astral@@"
+#: Overlay window defaults, matching ``tracker/overlay.py``.
+OVERLAY_WIDTH = 336
+OVERLAY_HEIGHT = 104
+OVERLAY_TITLE = "Astral Atlas Overlay"
 
 
 def load_webkit() -> tuple[object, object, object, object]:
@@ -61,6 +74,14 @@ def check() -> int:
     return 0
 
 
+def emit(payload: dict) -> None:
+    """Write one protocol line to stdout (never raises)."""
+    with contextlib.suppress(OSError, ValueError):
+        line = json.dumps(payload, separators=(",", ":"))
+        sys.stdout.write(f"{PROTOCOL_PREFIX}{line}\n")
+        sys.stdout.flush()
+
+
 def _die_with_parent() -> None:
     """Ask Linux to terminate this helper if the desktop process dies."""
     if not sys.platform.startswith("linux"):
@@ -80,6 +101,181 @@ def _storage_dir(path: str | None) -> Path:
         return Path(path).expanduser()
     base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     return base / "astral-atlas"
+
+
+class HelperApp:
+    """The main window, the optional overlay and the stdin control channel."""
+
+    def __init__(self, Gdk, GLib, Gtk, WebKit2, context, storage_path: Path) -> None:
+        self.Gdk = Gdk
+        self.GLib = GLib
+        self.Gtk = Gtk
+        self.WebKit2 = WebKit2
+        self.context = context
+        self.storage_path = storage_path
+        self.main_window = None
+        self.overlay_window = None
+        self.overlay_view = None
+        self.click_through = False
+
+    # -- windows -----------------------------------------------------------
+    def _webview(self):
+        view = self.WebKit2.WebView.new_with_context(self.context)
+        settings = view.get_settings()
+        for option, value in (
+            ("enable_webgl", True),
+            ("enable_webaudio", True),
+            ("enable_media_stream", True),
+            ("javascript_can_access_clipboard", True),
+        ):
+            with contextlib.suppress(Exception):
+                setattr(settings, option, value)
+        return view
+
+    def open_main(self, url: str, title: str, width: int, height: int) -> None:
+        view = self._webview()
+        window = self.Gtk.Window(title=title)
+        window.set_default_size(width, height)
+        window.set_size_request(980, 640)
+        window.set_icon_name("astral-atlas")
+        window.add(view)
+        window.connect("delete-event", lambda *_args: self.Gtk.main_quit() or False)
+        window.connect("destroy", lambda *_args: self.Gtk.main_quit())
+        view.load_uri(url)
+        window.show_all()
+        self.main_window = window
+
+    def start_overlay(self, payload: dict) -> dict:
+        if self.overlay_window is not None:
+            return {"ok": True, "running": True, "clickThrough": self.click_through}
+        url = str(payload.get("url") or "")
+        if not url:
+            return {"ok": False, "running": False, "error": "url kosong"}
+        width = int(payload.get("width") or OVERLAY_WIDTH)
+        height = int(payload.get("height") or OVERLAY_HEIGHT)
+        x = int(payload.get("x") or 0)
+        y = int(payload.get("y") or 0)
+        view = self._webview()
+        window = self.Gtk.Window(title=str(payload.get("title") or OVERLAY_TITLE))
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_keep_above(True)
+        window.set_skip_taskbar_hint(True)
+        window.set_skip_pager_hint(True)
+        window.set_accept_focus(False)
+        window.set_focus_on_map(False)
+        window.set_default_size(width, height)
+        window.set_size_request(width, height)
+        window.add(view)
+        view.connect("button-press-event", self._begin_drag)
+        window.connect("delete-event", self._on_overlay_delete)
+        view.load_uri(url)
+        window.show_all()
+        # Wayland ignores client-side moves; hyprctl places it in that case.
+        with contextlib.suppress(Exception):
+            window.move(x, y)
+        self.overlay_window = window
+        self.overlay_view = view
+        self.click_through = bool(payload.get("clickThrough"))
+        applied = self.apply_click_through(self.click_through)
+        return {
+            "ok": True,
+            "running": True,
+            "clickThrough": self.click_through,
+            "passThrough": applied,
+        }
+
+    def stop_overlay(self) -> dict:
+        window = self.overlay_window
+        self.overlay_window = None
+        self.overlay_view = None
+        self.click_through = False
+        if window is not None:
+            with contextlib.suppress(Exception):
+                window.destroy()
+        return {"ok": True, "running": False, "clickThrough": False}
+
+    def move_overlay(self, payload: dict) -> dict:
+        window = self.overlay_window
+        if window is None:
+            return {"ok": False, "running": False}
+        with contextlib.suppress(Exception):
+            window.move(int(payload.get("x") or 0), int(payload.get("y") or 0))
+        return {"ok": True, "running": True}
+
+    def apply_click_through(self, enabled: bool) -> bool:
+        self.click_through = bool(enabled)
+        window = self.overlay_window
+        if window is None:
+            return False
+        gdk_window = window.get_window()
+        if gdk_window is None or not hasattr(gdk_window, "set_pass_through"):
+            return False
+        try:
+            gdk_window.set_pass_through(self.click_through)
+        except Exception:  # noqa: BLE001 - compositor may reject the hint
+            return False
+        return True
+
+    # -- events ------------------------------------------------------------
+    def _begin_drag(self, _widget, event) -> bool:
+        """Let the user drag the frameless overlay from anywhere on the HUD."""
+        window = self.overlay_window
+        if window is None:
+            return False
+        with contextlib.suppress(Exception):
+            window.begin_move_drag(
+                int(event.button), int(event.x_root), int(event.y_root), int(event.time)
+            )
+        return False
+
+    def _on_overlay_delete(self, *_args) -> bool:
+        self.stop_overlay()
+        return True
+
+    # -- control channel ---------------------------------------------------
+    def listen_stdin(self) -> None:
+        threading.Thread(target=self._read_commands, daemon=True).start()
+
+    def _read_commands(self) -> None:
+        for raw in sys.stdin:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            self.GLib.idle_add(self.handle_command, payload)
+
+    def handle_command(self, payload: object) -> bool:
+        if not isinstance(payload, dict):
+            return False
+        command = payload.get("cmd")
+        if command == "overlay-start":
+            result = self.start_overlay(payload)
+        elif command == "overlay-stop":
+            result = self.stop_overlay()
+        elif command == "overlay-move":
+            result = self.move_overlay(payload)
+        elif command == "overlay-click-through":
+            enabled = bool(payload.get("enabled"))
+            applied = self.apply_click_through(enabled)
+            result = {
+                "ok": applied or not enabled,
+                "running": self.overlay_window is not None,
+                "clickThrough": self.click_through,
+                "passThrough": applied,
+            }
+        elif command == "quit":
+            self.Gtk.main_quit()
+            result = {"ok": True}
+        else:
+            result = {"ok": False, "error": f"perintah tidak dikenal: {command}"}
+        if "id" in payload:
+            result["id"] = payload["id"]
+        emit(result)
+        return False
 
 
 def run(url: str, storage: str | None, title: str, width: int, height: int) -> int:
@@ -113,17 +309,6 @@ def run(url: str, storage: str | None, title: str, width: int, height: int) -> i
             str(storage_path / "cookies"), WebKit2.CookiePersistentStorage.TEXT
         )
 
-    view = WebKit2.WebView.new_with_context(context)
-    settings = view.get_settings()
-    for option, value in (
-        ("enable_webgl", True),
-        ("enable_webaudio", True),
-        ("enable_media_stream", True),
-        ("javascript_can_access_clipboard", True),
-    ):
-        with contextlib.suppress(Exception):
-            setattr(settings, option, value)
-
     try:
         provider = Gtk.CssProvider()
         provider.load_from_data(b"window { background-color: #041013; }")
@@ -133,15 +318,11 @@ def run(url: str, storage: str | None, title: str, width: int, height: int) -> i
     except Exception:  # noqa: BLE001 - cosmetic only
         pass
 
-    window = Gtk.Window(title=title)
-    window.set_default_size(width, height)
-    window.set_size_request(980, 640)
-    window.set_icon_name("astral-atlas")
-    window.add(view)
-    window.connect("delete-event", lambda *_args: Gtk.main_quit() or False)
-    window.connect("destroy", lambda *_args: Gtk.main_quit())
-    view.load_uri(url)
-    window.show_all()
+    app = HelperApp(Gdk, GLib, Gtk, WebKit2, context, storage_path)
+    app.open_main(url, title, width, height)
+    app.listen_stdin()
+    # The shell waits for this before wiring the overlay control channel.
+    emit({"event": "ready"})
 
     def quit_main(*_args: object) -> bool:
         Gtk.main_quit()

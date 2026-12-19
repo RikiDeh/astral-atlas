@@ -166,6 +166,29 @@ def monitor_rect(name: str | None = None) -> Rect | None:
         return None
 
 
+def monitor_rects() -> list[Rect]:
+    """Every Hyprland monitor as a :class:`Rect`.
+
+    The desktop shell's helper-window mode feeds this to the overlay controller
+    as its screen list, so the overlay lands on the game's monitor without
+    pywebview's ``screens`` API.
+    """
+    rects: list[Rect] = []
+    for monitor in hyprland_monitors():
+        try:
+            rects.append(
+                Rect(
+                    x=int(monitor.get("x", 0)),
+                    y=int(monitor.get("y", 0)),
+                    width=int(monitor.get("width", 0)),
+                    height=int(monitor.get("height", 0)),
+                )
+            )
+        except (TypeError, ValueError):
+            continue
+    return rects
+
+
 def monitor_name(name: str | None = None) -> str | None:
     """Name of the monitor that :func:`monitor_rect` would choose."""
     monitors = hyprland_monitors()
@@ -328,6 +351,7 @@ __all__ = [
     "hyprland_monitors",
     "monitor_name",
     "monitor_rect",
+    "monitor_rects",
     "overlay_position",
     "pass_through",
     "pin_on_hyprland",

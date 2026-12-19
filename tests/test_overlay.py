@@ -156,3 +156,21 @@ def test_pin_on_hyprland_is_a_noop_off_hyprland(monkeypatch) -> None:
     monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
     monkeypatch.setattr(overlay, "_hyprctl", lambda args, timeout=2.0: "[]")
     assert overlay.pin_on_hyprland() is False
+
+
+def test_monitor_rects_returns_every_monitor(monkeypatch) -> None:
+    monitors = [
+        {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "width": 2560, "height": 1440},
+        {"name": "bad", "x": "nope"},
+    ]
+    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: monitors)
+    assert overlay.monitor_rects() == [
+        overlay.Rect(0, 0, 1920, 1080),
+        overlay.Rect(1920, 0, 2560, 1440),
+    ]
+
+
+def test_monitor_rects_is_empty_without_hyprland(monkeypatch) -> None:
+    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [])
+    assert overlay.monitor_rects() == []

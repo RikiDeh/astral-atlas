@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -584,3 +585,150 @@ def test_webkit_fallback_reaches_system_site_packages(
     monkeypatch.setattr(builtins, "__import__", fake_import)
     assert desktop_script.ensure_webkit_available() is True
     assert candidate in sys.path
+
+
+def test_helper_overlay_window_forwards_protocol_commands(desktop_script, monkeypatch) -> None:
+    sent: list[dict] = []
+
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def request(self, payload, timeout=6.0):
+            sent.append(payload)
+            cmd = payload["cmd"]
+            if cmd == "overlay-start":
+                return {"ok": True, "running": True, "passThrough": payload.get("clickThrough", False)}
+            if cmd == "overlay-click-through":
+                return {"ok": True, "running": True, "passThrough": payload["enabled"]}
+            return {"ok": True, "running": cmd != "overlay-stop"}
+
+        def close(self) -> None:
+            self.closed = True
+
+    channel = FakeChannel()
+    window = desktop_script.HelperOverlayWindow(
+        channel,
+        "Astral Atlas Overlay",
+        "http://127.0.0.1:17500/?overlay=1",
+        width=336,
+        height=104,
+        x=100,
+        y=24,
+    )
+    assert sent[0] == {
+        "cmd": "overlay-start",
+        "url": "http://127.0.0.1:17500/?overlay=1",
+        "title": "Astral Atlas Overlay",
+        "width": 336,
+        "height": 104,
+        "x": 100,
+        "y": 24,
+        "clickThrough": False,
+    }
+    assert window.events.shown.wait(0) is True
+    assert window.set_pass_through(True) is True
+    assert sent[-1] == {"cmd": "overlay-click-through", "enabled": True}
+    window.move(120, 40)
+    assert sent[-1] == {"cmd": "overlay-move", "x": 120, "y": 40}
+    window.destroy()
+    assert sent[-1] == {"cmd": "overlay-stop"}
+    window.destroy()
+    assert [item["cmd"] for item in sent].count("overlay-stop") == 1
+
+
+def test_helper_overlay_window_raises_when_helper_rejects(desktop_script) -> None:
+    class RejectingChannel:
+        def request(self, payload, timeout=6.0):
+            return {"ok": False, "error": "url kosong"}
+
+        def close(self) -> None:
+            pass
+
+    with pytest.raises(RuntimeError, match="url kosong"):
+        desktop_script.HelperOverlayWindow(
+            RejectingChannel(), "t", "http://127.0.0.1:1/", width=1, height=1
+        )
+
+
+def test_overlay_controller_uses_direct_pass_through_for_helper_windows(desktop_script) -> None:
+    calls: list[bool] = []
+
+    class HelperWindow:
+        def __init__(self, title, url, **options):
+            self.options = options
+            self.events = desktop_script._HelperEvents()
+            self.events.shown.set()
+
+        def set_pass_through(self, enabled: bool) -> bool:
+            calls.append(enabled)
+            return True
+
+        def move(self, x: int, y: int) -> None:
+            pass
+
+        def destroy(self) -> None:
+            pass
+
+    controller = desktop_script.OverlayController(
+        url="http://127.0.0.1:17500/",
+        pin=lambda title: True,
+        place=lambda x, y, title: True,
+        pass_through=lambda native, enabled: False,
+        settle_seconds=0.0,
+    )
+    controller.attach(HelperWindow)
+    controller._target_rect = lambda: (None, None)  # type: ignore[method-assign]
+    assert controller.start()["ok"] is True
+    assert controller.set_click_through(True)["applied"] is True
+    assert calls == [True]
+    controller.stop()
+
+
+def test_helper_channel_handles_ready_and_requests_over_a_real_pipe(desktop_script) -> None:
+    script = (
+        "import json, sys\n"
+        f"prefix = {desktop_script.HELPER_PREFIX!r}\n"
+        "sys.stdout.write('noise\\n' + prefix + json.dumps({'event': 'ready'}) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "for raw in sys.stdin:\n"
+        "    payload = json.loads(raw)\n"
+        "    reply = {'id': payload['id'], 'ok': True, 'echo': payload.get('cmd')}\n"
+        "    sys.stdout.write(prefix + json.dumps(reply) + '\\n')\n"
+        "    sys.stdout.flush()\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+    try:
+        channel = desktop_script.HelperChannel(process, desktop_script.HELPER_PREFIX)
+        assert channel.wait_ready(timeout=5.0) is True
+        response = channel.request({"cmd": "overlay-start"})
+        assert response == {"id": "r1", "ok": True, "echo": "overlay-start"}
+        channel.close()
+    finally:
+        process.terminate()
+        process.wait(timeout=5)
+
+
+def test_helper_channel_reports_timeout_and_exit(desktop_script) -> None:
+    process = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+    try:
+        channel = desktop_script.HelperChannel(process, desktop_script.HELPER_PREFIX)
+        assert channel.wait_ready(timeout=2.0) is False
+        assert channel.request({"cmd": "overlay-start"}, timeout=0.2) is None
+        channel.close()
+    finally:
+        process.wait(timeout=5)
