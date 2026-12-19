@@ -589,9 +589,8 @@ beberapa KB per sesi).
 - Payload WebSocket menyertakan `matches` (semua peta yang memuat koordinat).
   Koordinat layered map seperti Lahai Roi (frame 906) tumpang tindih dengan
   Frostlands Surface (frame 8), jadi angka HUD saja tidak cukup untuk memilih
-  layer: UI hanya berpindah peta otomatis bila koordinat cocok ke **satu**
-  peta; bila beberapa layered map berbagi koordinat, peta pilihan user
-  dipertahankan.
+  layer: UI tidak berpindah peta otomatis; peta pindah saat user menekan
+  **Follow player** / **Center me** ke peta region pemain saat ini.
 - Gate meminta dua frame yang sama sebelum lock pertama, lalu menahan posisi
   terakhir selama 6 detik bila pembacaan gagal (menu, flash, transisi).
 

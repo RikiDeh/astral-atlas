@@ -122,9 +122,9 @@ tetap jalan saat pindah workspace.
 - `--debug` menampilkan teks yang terbaca. Uji offline:
   `python scripts/run_coord_tracker.py --image assets/sample_screen.png --once --no-server --debug`.
 - Koordinat sub-map bisa tumpang tindih dengan overworld (mis. Lahai Roi vs
-  Frostlands Surface). Tracker mengirim semua kandidat (`matches`) dan UI hanya
-  berpindah peta otomatis bila koordinat cocok ke **satu** region; bila beberapa
-  layered map berbagi koordinat, peta pilihanmu yang dipertahankan.
+  Frostlands Surface). Tracker mengirim semua kandidat (`matches`); peta hanya
+  berpindah saat kamu menekan **Follow player** / **Center me**, dan selalu
+  menuju peta region pemain saat ini (tidak otomatis saat pindah region).
   Untuk memaksa satu frame lewat CLI, pakai `--frame 906` (Lahai).
 - Peta mengikuti daftar appsample (Huanglong, Tethys' Deep, Rinascita, ...,
   Simulacrum Nexus) dengan marker dan ikon appsample.

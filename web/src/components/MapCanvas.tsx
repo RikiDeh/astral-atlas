@@ -84,6 +84,8 @@ interface MapCanvasProps {
   onSelectMarker: (id: string | null) => void;
   onManualPan: () => void;
   onEnableFollow: () => void;
+  /** False when there is no fix to center on (nor another chart to jump to). */
+  locatable?: boolean;
   onTileError: () => void;
   /** Map-pixel correction per map, applied to the live dot. */
   dotOffsets: Record<string, { x: number; y: number }>;
@@ -123,6 +125,7 @@ export function MapCanvas({
   onSelectMarker,
   onManualPan,
   onEnableFollow,
+  locatable = true,
   onTileError,
   dotOffsets,
   activeMapId,
@@ -559,11 +562,13 @@ export function MapCanvas({
     }
   };
   const locatePlayer = () => {
+    // Enable following first: when the player is on another chart this
+    // switches maps and the remounted canvas centres on the fresh fix.
+    onEnableFollowRef.current();
     const map = mapRef.current;
     if (!map || position === null) return;
     const target = toLatLng(position.x, position.y);
     const zoom = Math.max(map.getZoom(), Math.max(0, maxZoom - 2));
-    onEnableFollowRef.current();
     hasFollowedRef.current = true;
     map.setView(target, zoom, { animate: true });
   };
@@ -603,15 +608,19 @@ export function MapCanvas({
         <button
           type="button"
           onClick={locatePlayer}
-          disabled={position === null}
+          disabled={!locatable}
           aria-label={
             position === null
-              ? "Center on player (no fix yet)"
+              ? locatable
+                ? "Switch to the player's chart"
+                : "Center on player (no fix yet)"
               : "Center map on player"
           }
           title={
             position === null
-              ? "Waiting for a position fix"
+              ? locatable
+                ? "Switch to the chart the player is on"
+                : "Waiting for a position fix"
               : "Center the map on your position"
           }
           className={`map-controls__action map-controls__locate ${
@@ -623,7 +632,13 @@ export function MapCanvas({
             <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
             <circle cx="12" cy="12" r="1.4" className="map-controls__core" />
           </svg>
-          <span>{follow && position !== null ? "Following" : "Center me"}</span>
+          <span>
+            {follow && position !== null
+              ? "Following"
+              : position === null && locatable
+                ? "Find player"
+                : "Center me"}
+          </span>
         </button>
         <span className="map-controls__divider" aria-hidden="true" />
         <div

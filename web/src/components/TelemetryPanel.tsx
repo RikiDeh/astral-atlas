@@ -17,6 +17,8 @@ interface TelemetryPanelProps {
   receivedAt: number | null;
   follow: boolean;
   onToggleFollow: () => void;
+  /** The fix belongs to another chart; clicking Follow jumps there. */
+  playerElsewhere: boolean;
   connection: ConnectionStatus;
   wsUrl: string;
   trackerControl: TrackerControlState;
@@ -36,6 +38,7 @@ export function TelemetryPanel({
   receivedAt,
   follow,
   onToggleFollow,
+  playerElsewhere,
   connection,
   wsUrl,
   trackerControl,
@@ -103,7 +106,11 @@ export function TelemetryPanel({
         <span className="follow-toggle__text">
           <span className="follow-toggle__label">Follow player</span>
           <span className="follow-toggle__hint">
-            {follow ? "Camera tracks every fix" : "Camera stays where you pan"}
+            {playerElsewhere
+              ? "Player on another chart — click to jump"
+              : follow
+                ? "Camera tracks every fix"
+                : "Camera stays where you pan"}
           </span>
         </span>
         <span className={`switch ${follow ? "is-on" : ""}`} aria-hidden="true">

@@ -133,8 +133,9 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **FR-17:** Katalog 15 chart appsample (Huanglong … Simulacrum Nexus) dengan
   marker dan ikon appsample; tile disimpan sebagai WebP.
 - **FR-18:** Koordinat yang cocok ke beberapa layered map dipublikasikan semua
-  di `matches`; UI hanya pindah peta otomatis bila cocok ke **satu** region,
-  selain itu pilihan pengguna dipertahankan.
+  di `matches`; UI tidak berpindah peta otomatis. Peta berpindah saat pengguna
+  menekan **Follow player** / **Center me**, menuju peta region pemain saat
+  ini.
 - **FR-19 (Hemat daya):** OpenCV dipaksa 1 thread; OCR dilewati saat crop HUD
   identik (frame-diff skip); voting OCR berhenti setelah dua crop sepakat.
 

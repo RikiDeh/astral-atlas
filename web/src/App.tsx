@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { MapCanvas, type MapFocus } from "./components/MapCanvas";
 import { MarkerPanel, type CategoryInfo } from "./components/MarkerPanel";
 import { TelemetryPanel } from "./components/TelemetryPanel";
@@ -411,7 +411,7 @@ export default function App() {
   const confidence = payload?.confidence ?? 0;
 
   // Map every source region (e.g. jinzhou) to the display map that owns it
-  // (huanglong), so auto-switch follows big maps instead of loose provinces.
+  // (huanglong), so following the player lands on the big map.
   const mapForSource = useMemo(() => {
     const lookup = new Map<string, string>();
     for (const item of regions) {
@@ -423,39 +423,41 @@ export default function App() {
     return lookup;
   }, [regions]);
 
-  // Coordinates alone pick the chart: switch only when exactly one region
-  // claims the coordinate and the current chart has no match. Layered maps
-  // that share coordinates (Lahai Roi over Frostlands Surface) keep whatever
-  // chart the player picked instead of guessing.
-  const lastMatchKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!follow || payload === null) {
-      lastMatchKeyRef.current = null;
-      return;
-    }
-    const matches = payload.matches ?? [];
-    const sourceRegions =
-      matches.length > 0
-        ? matches.map((item) => item.region)
-        : payload.region
-          ? [payload.region]
-          : [];
-    const key = [...sourceRegions].sort().join("|");
-    if (lastMatchKeyRef.current === key) return;
-    lastMatchKeyRef.current = key;
-    if (sourceRegions.length > 1) {
-      // Several layered maps claim this coordinate: keep what the player picked.
-      return;
-    }
-    const current = activeRegionId
-      ? regions.find((item) => item.region === activeRegionId)
-      : undefined;
-    if (current && matchOnMap(current, payload) !== null) return;
-    const source = payload.region ?? matches[0]?.region ?? null;
-    if (!source) return;
-    const target = mapForSource.get(source);
+  // Following is explicit: the chart changes only when the player asks to
+  // follow ("Follow player" / "Center me"), never silently while they browse
+  // another chart. Clicking follow always lands on the chart that owns the
+  // player's current region, even when the old chart also contains the
+  // coordinate (layered maps overlap).
+  const playerTarget = useCallback(
+    (current: TrackerPayload | null, _activeId: string | null): string | null => {
+      if (current === null) return null;
+      const matches = current.matches ?? [];
+      const source = current.region ?? matches[0]?.region ?? null;
+      if (!source) return null;
+      return mapForSource.get(source) ?? null;
+    },
+    [mapForSource],
+  );
+
+  const followPlayer = useCallback(() => {
+    setFollow(true);
+    const target = playerTarget(payload, activeRegionId);
     if (target && target !== activeRegionId) setActiveRegionId(target);
-  }, [follow, payload, regions, activeRegionId, mapForSource]);
+  }, [payload, activeRegionId, playerTarget]);
+
+  const toggleFollow = useCallback(() => {
+    if (!follow) {
+      followPlayer();
+      return;
+    }
+    const target = playerTarget(payload, activeRegionId);
+    if (target && target !== activeRegionId) {
+      // Still following, but the player moved to another chart: jump there.
+      setActiveRegionId(target);
+      return;
+    }
+    setFollow(false);
+  }, [follow, followPlayer, payload, activeRegionId, playerTarget]);
 
   const toggleCategory = useCallback((name: string) => {
     setHiddenCategories((previous) => {
@@ -499,6 +501,9 @@ export default function App() {
   // Plot the dot in the active map's pixel space; null when the fix belongs
   // to another chart (overlapping sub-map coordinates stay visible here).
   const position = matchOnMap(activeRegion, payload);
+  const followTarget = playerTarget(payload, activeRegionId);
+  const playerElsewhere =
+    followTarget !== null && followTarget !== activeRegionId;
   const tilesPath = activeRegion.tilesPath;
   const sourceLabel =
     activeMarkersLoad === null
@@ -541,7 +546,8 @@ export default function App() {
           selectedId={selectedId}
           onSelectMarker={onSelectMarker}
           onManualPan={() => setFollow(false)}
-          onEnableFollow={() => setFollow(true)}
+          onEnableFollow={followPlayer}
+          locatable={position !== null || playerElsewhere}
           onTileError={() => setTileWarning(true)}
           dotOffsets={dotOffsets}
           activeMapId={activeRegionId}
@@ -557,7 +563,8 @@ export default function App() {
             world={payload?.world ?? null}
             receivedAt={payload?.receivedAt ?? null}
             follow={follow}
-            onToggleFollow={() => setFollow((value) => !value)}
+            onToggleFollow={toggleFollow}
+            playerElsewhere={playerElsewhere}
             connection={status}
             wsUrl={wsUrl}
             trackerControl={trackerControl}
