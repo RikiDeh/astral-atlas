@@ -1,0 +1,158 @@
+"""Tests for the optional overlay window helpers."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+from tracker import overlay
+
+
+def test_overlay_position_sits_in_the_top_right() -> None:
+    rect = overlay.Rect(x=0, y=0, width=1920, height=1080)
+    assert overlay.overlay_position(rect) == (1920 - 336 - 24, 24)
+    # Second monitor to the right of the first.
+    rect = overlay.Rect(x=2560, y=0, width=1920, height=1080)
+    assert overlay.overlay_position(rect) == (2560 + 1920 - 336 - 24, 24)
+
+
+def test_overlay_position_stays_inside_a_tiny_monitor() -> None:
+    rect = overlay.Rect(x=100, y=50, width=200, height=120)
+    x, y = overlay.overlay_position(rect)
+    assert x == 100
+    assert y == 74
+
+
+def test_monitor_rect_prefers_the_named_then_the_focused_monitor(monkeypatch) -> None:
+    monitors = [
+        {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "focused": False},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "width": 2560, "height": 1440, "focused": True},
+    ]
+    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: monitors)
+    assert overlay.monitor_rect("eDP-1") == overlay.Rect(0, 0, 1920, 1080)
+    assert overlay.monitor_rect("HDMI-A-1") == overlay.Rect(1920, 0, 2560, 1440)
+    # Unknown name -> the focused monitor.
+    assert overlay.monitor_rect("DP-9") == overlay.Rect(1920, 0, 2560, 1440)
+    assert overlay.monitor_rect(None) == overlay.Rect(1920, 0, 2560, 1440)
+
+
+def test_monitor_rect_is_none_without_hyprland(monkeypatch) -> None:
+    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [])
+    assert overlay.monitor_rect() is None
+
+
+def test_place_on_hyprland_uses_the_lua_move_dispatcher(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(
+        overlay,
+        "_hyprctl",
+        lambda args, timeout=2.0: json.dumps(
+            [{"address": "0xabc", "title": overlay.OVERLAY_TITLE}]
+        )
+        if args[:2] == ["clients", "-j"]
+        else None,
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.place_on_hyprland(4120, 24) is True
+    assert calls[0][1] == "repl"
+    assert "hl.dsp.window.move" in calls[0][2]
+    assert "x=4120" in calls[0][2] and "y=24" in calls[0][2]
+
+
+def test_place_on_hyprland_falls_back_to_movewindowpixel(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        if command[1] == "repl":
+            return subprocess.CompletedProcess(command, 7, stdout="", stderr="error")
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(
+        overlay,
+        "_hyprctl",
+        lambda args, timeout=2.0: json.dumps(
+            [{"address": "0xabc", "title": overlay.OVERLAY_TITLE}]
+        )
+        if args[:2] == ["clients", "-j"]
+        else None,
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.place_on_hyprland(100, 20) is True
+    assert calls[-1][1:] == ["dispatch", "movewindowpixel", "exact 100 20,address:0xabc"]
+
+
+def test_place_on_hyprland_is_a_noop_off_hyprland(monkeypatch) -> None:
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    assert overlay.place_on_hyprland(10, 20) is False
+
+
+def test_pin_on_hyprland_uses_the_lua_dispatcher(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        if command[1:3] == ["clients", "-j"]:
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout=json.dumps(
+                    [{"address": "0xabc", "title": overlay.OVERLAY_TITLE}]
+                ),
+                stderr="",
+            )
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(overlay, "_hyprctl", lambda args, timeout=2.0: json.dumps([{"address": "0xabc", "title": overlay.OVERLAY_TITLE}]) if args[:2] == ["clients", "-j"] else None)
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.pin_on_hyprland() is True
+    assert calls and calls[0][1] == "repl"
+    assert "hl.dsp.window.pin" in calls[0][2]
+    assert "0xabc" in calls[0][2]
+
+
+def test_pin_on_hyprland_falls_back_to_the_dispatch_command(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        if command[1] == "repl":
+            return subprocess.CompletedProcess(
+                command, 7, stdout="", stderr="error: lua syntax"
+            )
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(
+        overlay,
+        "_hyprctl",
+        lambda args, timeout=2.0: json.dumps(
+            [{"address": "0xabc", "title": overlay.OVERLAY_TITLE}]
+        )
+        if args[:2] == ["clients", "-j"]
+        else None,
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.pin_on_hyprland() is True
+    assert calls[-1][1:] == ["dispatch", "pin", "address:0xabc"]
+
+
+def test_pin_on_hyprland_is_a_noop_off_hyprland(monkeypatch) -> None:
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    assert overlay.pin_on_hyprland() is False
+    # A missing window is also just False, never an exception.
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay, "_hyprctl", lambda args, timeout=2.0: "[]")
+    assert overlay.pin_on_hyprland() is False

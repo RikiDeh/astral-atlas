@@ -195,6 +195,260 @@ def test_loopback_detection(desktop_script) -> None:
     assert not desktop_script.is_loopback("192.168.1.40")
 
 
+class _FakeOverlayWindow:
+    """Stand-in for a pywebview Window used by the overlay controller tests."""
+
+    def __init__(self, title: str, url: str, **options: object) -> None:
+        self.title = title
+        self.url = url
+        self.options = options
+        self.destroyed = False
+        self.moved: list[tuple[int, int]] = []
+        self.native = object()
+        self.events = _FakeEvents()
+
+    def move(self, x: int, y: int) -> None:
+        self.moved.append((x, y))
+
+    def destroy(self) -> None:
+        self.destroyed = True
+
+
+class _FakeEvents:
+    def __init__(self) -> None:
+        self.shown = _FakeEvent()
+
+
+class _FakeEvent:
+    def wait(self, timeout: float | None = None) -> bool:
+        return True
+
+
+class _FakeScreen:
+    def __init__(self, x: int, y: int, width: int, height: int) -> None:
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+
+
+def test_overlay_url_marks_the_compact_view(desktop_script) -> None:
+    assert desktop_script.overlay_url("http://127.0.0.1:17500/") == (
+        "http://127.0.0.1:17500/?overlay=1"
+    )
+    assert desktop_script.overlay_url("http://127.0.0.1:17500/?ws=ws://x:1") == (
+        "http://127.0.0.1:17500/?ws=ws://x:1&overlay=1"
+    )
+
+
+def test_overlay_controller_starts_positions_pins_and_stops(desktop_script, monkeypatch) -> None:
+    created: list[_FakeOverlayWindow] = []
+    pinned: list[str] = []
+    placed: list[tuple[int, int, str]] = []
+
+    def factory(title: str, url: str, **options: object):
+        window = _FakeOverlayWindow(title, url, **options)
+        created.append(window)
+        return window
+
+    controller = desktop_script.OverlayController(
+        url="http://127.0.0.1:17500/",
+        monitor="HDMI-A-1",
+        screens_provider=lambda: [_FakeScreen(0, 0, 1920, 1080), _FakeScreen(1920, 0, 2560, 1440)],
+        pin=lambda title: pinned.append(title) or True,
+        place=lambda x, y, title: placed.append((x, y, title)) or True,
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    controller.attach(factory)
+    # Monitor rect comes from hyprctl; stub it for the test.
+    monkeypatch.setattr(
+        desktop_script.overlay_helpers,
+        "monitor_rect",
+        lambda name=None: desktop_script.overlay_helpers.Rect(1920, 0, 2560, 1440),
+    )
+    monkeypatch.setattr(
+        desktop_script.overlay_helpers, "monitor_name", lambda name=None: "HDMI-A-1"
+    )
+    status = controller.start()
+    assert status["ok"] is True
+    assert status["running"] is True
+    assert status["monitor"] == "HDMI-A-1"
+    assert len(created) == 1
+    window = created[0]
+    assert window.url.endswith("?overlay=1")
+    assert window.options["frameless"] is True
+    assert window.options["on_top"] is True
+    assert window.options["focus"] is False
+    assert window.options["screen"] is not None
+    # Position is relative to the second monitor: 2560 - 336 - 24 = 2200.
+    assert window.options["x"] == 2200
+    assert window.options["y"] == 24
+    # Hyprland placement uses absolute layout coordinates.
+    assert placed == [(1920 + 2200, 24, desktop_script.overlay_helpers.OVERLAY_TITLE)]
+    assert pinned == [desktop_script.overlay_helpers.OVERLAY_TITLE]
+
+    # Starting again is a no-op.
+    assert controller.start()["ok"] is True
+    assert len(created) == 1
+
+    result = controller.set_click_through(True)
+    assert result["ok"] is True
+    assert result["clickThrough"] is True
+
+    stopped = controller.stop()
+    assert stopped["running"] is False
+    assert window.destroyed is True
+    assert controller.status()["running"] is False
+
+
+def test_overlay_controller_falls_back_to_window_move_off_hyprland(desktop_script) -> None:
+    created: list[_FakeOverlayWindow] = []
+    controller = desktop_script.OverlayController(
+        url="http://127.0.0.1:17500/",
+        screens_provider=lambda: [_FakeScreen(0, 0, 1920, 1080)],
+        pin=lambda title: False,
+        place=lambda x, y, title: False,
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    controller.attach(lambda title, url, **options: created.append(_FakeOverlayWindow(title, url, **options)) or created[-1])
+    controller._target_rect = lambda: (desktop_script.overlay_helpers.Rect(0, 0, 1920, 1080), "eDP-1")  # type: ignore[method-assign]
+    assert controller.start()["ok"] is True
+    # GTK move() is the fallback when the compositor has no placement API.
+    assert created[0].moved == [(1920 - 336 - 24, 24)]
+    controller.stop()
+
+
+def test_overlay_controller_reports_unavailable_without_factory(desktop_script) -> None:
+    controller = desktop_script.OverlayController(url="http://127.0.0.1:17500/")
+    assert controller.status()["available"] is False
+    result = controller.start()
+    assert result["ok"] is False
+    assert "belum siap" in result["error"]
+    # Stopping an unstarted overlay is harmless.
+    assert controller.stop()["ok"] is True
+
+
+def test_overlay_controller_factory_failure_is_reported(desktop_script) -> None:
+    def factory(*_args: object, **_kwargs: object):
+        raise RuntimeError("no display")
+
+    controller = desktop_script.OverlayController(url="http://127.0.0.1:17500/")
+    controller.attach(factory)
+    controller._target_rect = lambda: (None, None)  # type: ignore[method-assign]
+    result = controller.start()
+    assert result["ok"] is False
+    assert "no display" in result["error"]
+    assert controller.status()["running"] is False
+
+
+def test_overlay_endpoints_work_without_controller(desktop_script, tmp_path) -> None:
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    server, _thread = desktop_script.serve(tmp_path, control, 8765, ui_port=_free_port())
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with urllib.request.urlopen(base + "/api/overlay/status", timeout=3) as response:
+            data = json.loads(response.read())
+        assert data == {
+            "available": False,
+            "running": False,
+            "clickThrough": False,
+            "error": None,
+        }
+    finally:
+        control.shutdown()
+        server.shutdown()
+
+
+def test_overlay_endpoints_start_and_stop(desktop_script, tmp_path) -> None:
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    created: list[_FakeOverlayWindow] = []
+
+    def factory(title: str, url: str, **options: object):
+        window = _FakeOverlayWindow(title, url, **options)
+        created.append(window)
+        return window
+
+    overlay = desktop_script.OverlayController(
+        url="http://127.0.0.1:1/",
+        screens_provider=lambda: [_FakeScreen(0, 0, 1920, 1080)],
+        pin=lambda title: True,
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    overlay.attach(factory)
+    overlay._target_rect = lambda: (None, None)  # type: ignore[method-assign]
+    server, _thread = desktop_script.serve(
+        tmp_path, control, 8765, ui_port=_free_port(), overlay=overlay
+    )
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with urllib.request.urlopen(base + "/api/overlay/status", timeout=3) as response:
+            assert json.loads(response.read())["available"] is True
+
+        request = urllib.request.Request(
+            base + "/api/overlay/start",
+            data=json.dumps({"clickThrough": True}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            data = json.loads(response.read())
+        assert data["ok"] is True
+        assert data["running"] is True
+        assert data["clickThrough"] is True
+        assert len(created) == 1
+
+        request = urllib.request.Request(
+            base + "/api/overlay/click-through",
+            data=json.dumps({"clickThrough": False}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            data = json.loads(response.read())
+        assert data["ok"] is True
+        assert data["clickThrough"] is False
+
+        request = urllib.request.Request(
+            base + "/api/overlay/stop", method="POST", headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            data = json.loads(response.read())
+        assert data["running"] is False
+        assert created[0].destroyed is True
+    finally:
+        control.shutdown()
+        server.shutdown()
+
+
+def test_overlay_click_through_requires_a_boolean(desktop_script, tmp_path) -> None:
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    overlay = desktop_script.OverlayController(url="http://127.0.0.1:1/")
+    overlay.attach(lambda *a, **k: _FakeOverlayWindow(*a, **k))
+    server, _thread = desktop_script.serve(
+        tmp_path, control, 8765, ui_port=_free_port(), overlay=overlay
+    )
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            base + "/api/overlay/click-through",
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=3)
+        assert caught.value.code == 400
+    finally:
+        control.shutdown()
+        server.shutdown()
+
+
 def test_ui_port_prefers_a_stable_default(desktop_script, monkeypatch) -> None:
     # A stable origin is what keeps localStorage between launches. Pick a free
     # "default" so the test also passes while the real app is running on 17500.

@@ -1,0 +1,331 @@
+"""Helpers for the optional always-on-top overlay window.
+
+The overlay is a small frameless pywebview window showing the live HUD
+coordinates over the game. Compositors differ in how "always on top" works:
+
+* GTK sets ``keep_above`` for every compositor that honours it.
+* Hyprland ignores keep-above for tiled/fullscreen windows, so the window is
+  *pinned* through ``hyprctl`` (best effort; pinned windows float above the
+  game and stay on all workspaces).
+
+Nothing here touches the game window: it only places and pins our own window.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+
+#: Overlay window size (CSS pixels). Compact: status, coordinates, confidence.
+OVERLAY_WIDTH = 336
+OVERLAY_HEIGHT = 104
+#: Gap from the monitor edge when the overlay is placed automatically.
+OVERLAY_MARGIN = 24
+#: Title used to find our window in the compositor's client list.
+OVERLAY_TITLE = "Astral Atlas Overlay"
+
+
+@dataclass(frozen=True)
+class Rect:
+    """Monitor rectangle in layout coordinates."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+def overlay_position(
+    rect: Rect,
+    width: int = OVERLAY_WIDTH,
+    height: int = OVERLAY_HEIGHT,
+    margin: int = OVERLAY_MARGIN,
+) -> tuple[int, int]:
+    """Top-right corner of ``rect``, inset by ``margin``.
+
+    Keeps the overlay inside the monitor even when it is narrower than the
+    overlay plus margins.
+    """
+    x = max(rect.x, rect.x + rect.width - width - margin)
+    y = rect.y + margin
+    return x, y
+
+
+def resolve_overlay_bounds(
+    screens: list[object],
+    rect: Rect | None = None,
+    width: int = OVERLAY_WIDTH,
+    height: int = OVERLAY_HEIGHT,
+) -> tuple[int, int, object | None]:
+    """Window position relative to the pywebview ``Screen`` it belongs to.
+
+    pywebview's GTK backend adds the screen origin to ``x``/``y``, so the
+    overlay position computed from layout coordinates must be made relative to
+    the chosen screen. Returns ``(x, y, screen)``; ``screen`` is ``None`` when
+    the list is empty (caller falls back to pywebview's default placement).
+    """
+    if not screens:
+        return 0, 0, None
+    target = None
+    base = rect
+    if rect is not None:
+        target = next(
+            (
+                screen
+                for screen in screens
+                if (
+                    int(getattr(screen, "x", 0)),
+                    int(getattr(screen, "y", 0)),
+                    int(getattr(screen, "width", 0)),
+                    int(getattr(screen, "height", 0)),
+                )
+                == (rect.x, rect.y, rect.width, rect.height)
+            ),
+            None,
+        )
+        if target is None:
+            target = next(
+                (
+                    screen
+                    for screen in screens
+                    if int(getattr(screen, "x", 0)) <= rect.x < int(getattr(screen, "x", 0)) + int(getattr(screen, "width", 0))
+                    and int(getattr(screen, "y", 0)) <= rect.y < int(getattr(screen, "y", 0)) + int(getattr(screen, "height", 0))
+                ),
+                None,
+            )
+    if target is None:
+        target = screens[0]
+    if base is None:
+        base = Rect(
+            int(getattr(target, "x", 0)),
+            int(getattr(target, "y", 0)),
+            int(getattr(target, "width", 0)),
+            int(getattr(target, "height", 0)),
+        )
+    x, y = overlay_position(base, width, height)
+    return x - int(getattr(target, "x", 0)), y - int(getattr(target, "y", 0)), target
+
+
+def _hyprctl(args: list[str], timeout: float = 2.0) -> str | None:
+    binary = shutil.which("hyprctl")
+    if not binary or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return None
+    try:
+        result = subprocess.run(
+            [binary, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def hyprland_monitors() -> list[dict]:
+    """Parsed ``hyprctl monitors -j`` (empty when not on Hyprland)."""
+    raw = _hyprctl(["monitors", "-j"])
+    if not raw:
+        return []
+    try:
+        monitors = json.loads(raw)
+    except ValueError:
+        return []
+    return monitors if isinstance(monitors, list) else []
+
+
+def monitor_rect(name: str | None = None) -> Rect | None:
+    """Geometry of monitor ``name``, the focused one, or the first monitor."""
+    monitors = hyprland_monitors()
+    if not monitors:
+        return None
+    selected = None
+    if name:
+        selected = next((m for m in monitors if m.get("name") == name), None)
+    if selected is None:
+        selected = next((m for m in monitors if m.get("focused")), None)
+    if selected is None:
+        selected = monitors[0]
+    try:
+        return Rect(
+            x=int(selected.get("x", 0)),
+            y=int(selected.get("y", 0)),
+            width=int(selected.get("width", 0)),
+            height=int(selected.get("height", 0)),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def monitor_name(name: str | None = None) -> str | None:
+    """Name of the monitor that :func:`monitor_rect` would choose."""
+    monitors = hyprland_monitors()
+    if not monitors:
+        return None
+    selected = None
+    if name:
+        selected = next((m for m in monitors if m.get("name") == name), None)
+    if selected is None:
+        selected = next((m for m in monitors if m.get("focused")), None)
+    if selected is None:
+        selected = monitors[0]
+    value = selected.get("name")
+    return value if isinstance(value, str) and value else None
+
+
+def _find_client(title: str, timeout: float = 2.0) -> dict | None:
+    """Hyprland client entry (with ``address``) whose title matches ``title``."""
+    raw = _hyprctl(["clients", "-j"], timeout=timeout)
+    if not raw:
+        return None
+    try:
+        clients = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(clients, list):
+        return None
+    return next(
+        (
+            client
+            for client in clients
+            if isinstance(client, dict) and client.get("title") == title
+        ),
+        None,
+    )
+
+
+def _hypr_lua_window(address: str) -> str:
+    return (
+        "local w; for _,x in ipairs(hl.get_windows()) do "
+        f'if x.address=="{address}" then w=x end end; '
+    )
+
+
+def place_on_hyprland(
+    x: int, y: int, title: str = OVERLAY_TITLE, timeout: float = 3.0
+) -> bool:
+    """Move our overlay window to layout coordinates ``(x, y)`` on Hyprland.
+
+    Wayland does not let a client position its own toplevel window, so the
+    initial ``x``/``y`` passed to pywebview is ignored and the compositor
+    centers it instead. Hyprland 0.55+ exposes the move through the Lua
+    dispatcher API; older versions accept the ``movewindowpixel`` dispatcher.
+    Best effort: False when not on Hyprland or the window is not found yet.
+    """
+    binary = shutil.which("hyprctl")
+    if not binary or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return False
+    client = _find_client(title, timeout=timeout)
+    address = client.get("address") if client else None
+    if not address:
+        return False
+    lua = (
+        _hypr_lua_window(address)
+        + 'if not w then return "missing" end; '
+        + f"hl.dispatch(hl.dsp.window.move({{window=w, x={int(x)}, y={int(y)}}})); "
+        + "return 'ok'"
+    )
+    commands = [
+        [binary, "repl", lua],
+        [binary, "dispatch", "movewindowpixel", f"exact {int(x)} {int(y)},address:{address}"],
+    ]
+    for command in commands:
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and "warning" not in result.stdout.lower():
+            return True
+    return False
+
+
+def pin_on_hyprland(title: str = OVERLAY_TITLE, timeout: float = 3.0) -> bool:
+    """Pin our overlay window on Hyprland so it floats above the game.
+
+    Hyprland 0.55+ exposes a Lua dispatcher API; older versions use the plain
+    ``dispatch pin`` command. Both are tried, and a failure is only a warning:
+    the overlay still opens as a normal floating window.
+    """
+    binary = shutil.which("hyprctl")
+    if not binary or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return False
+    client = _find_client(title, timeout=timeout)
+    address = client.get("address") if client else None
+    if not address:
+        return False
+
+    # Lua API (Hyprland 0.55+): pin the window object from hl.get_windows().
+    lua = (
+        _hypr_lua_window(address)
+        + 'if not w then return "missing" end; '
+        + "hl.dispatch(hl.dsp.window.pin({window=w})); return 'ok'"
+    )
+    commands = [
+        [binary, "repl", lua],
+        [binary, "dispatch", "pin", f"address:{address}"],
+    ]
+    for command in commands:
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and "warning" not in result.stdout.lower():
+            return True
+    return False
+
+
+def pass_through(native: object, enabled: bool) -> bool:
+    """Make the overlay's GTK window ignore (or accept) pointer input.
+
+    Uses ``Gdk.Window.set_pass_through`` (GTK 3.24+, X11 and Wayland). A
+    frameless overlay also keeps its drag area: when click-through is on the
+    user can still toggle it from the app window.
+    """
+    if native is None:
+        return False
+    try:
+        gdk_window = native.get_window()
+    except Exception:  # noqa: BLE001 - native is a platform object
+        gdk_window = None
+    if gdk_window is None or not hasattr(gdk_window, "set_pass_through"):
+        return False
+    try:
+        gdk_window.set_pass_through(bool(enabled))
+    except Exception:  # noqa: BLE001 - compositor may reject the hint
+        return False
+    return True
+
+
+__all__ = [
+    "OVERLAY_HEIGHT",
+    "OVERLAY_MARGIN",
+    "OVERLAY_TITLE",
+    "OVERLAY_WIDTH",
+    "Rect",
+    "hyprland_monitors",
+    "monitor_name",
+    "monitor_rect",
+    "overlay_position",
+    "pass_through",
+    "pin_on_hyprland",
+    "place_on_hyprland",
+    "resolve_overlay_bounds",
+]

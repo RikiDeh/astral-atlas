@@ -25,7 +25,9 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -34,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tracker import overlay as overlay_helpers  # noqa: E402
 from tracker.control import DEFAULT_PORT, TrackerControl  # noqa: E402
 from tracker.paths import bundle_root  # noqa: E402
 
@@ -78,10 +81,12 @@ class AppServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         root: Path,
         control: TrackerControl,
         tracker_port: int,
+        overlay: OverlayController | None = None,
     ) -> None:
         self.root = root
         self.control = control
         self.tracker_port = tracker_port
+        self.overlay = overlay
         super().__init__(address, AppHandler)
 
 
@@ -124,11 +129,13 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         return host in ("127.0.0.1", "localhost", "::1")
 
     def _handle_api(self, route: str, method: str) -> bool:
-        if not route.startswith("/api/tracker"):
+        if not route.startswith("/api/tracker") and not route.startswith("/api/overlay"):
             return False
         if not is_loopback(self.client_address[0]):
             self._json(403, {"error": "control API hanya untuk localhost"})
             return True
+        if route.startswith("/api/overlay"):
+            return self._handle_overlay_api(route, method)
         control = self.server.control
         tail = route[len("/api/tracker") :] or "/status"
         if tail == "/status" and method == "GET":
@@ -158,6 +165,46 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         self._json(404, {"error": "endpoint tidak dikenal"})
         return True
 
+    def _handle_overlay_api(self, route: str, method: str) -> bool:
+        overlay = self.server.overlay
+        tail = route[len("/api/overlay") :] or "/status"
+        if overlay is None:
+            self._json(200, {"available": False, "running": False, "clickThrough": False, "error": None})
+            return True
+        if tail == "/status" and method == "GET":
+            self._json(200, overlay.status())
+            return True
+        if tail in ("/start", "/stop", "/click-through") and method == "POST":
+            if not self._origin_ok():
+                self._json(403, {"error": "origin tidak diizinkan"})
+                return True
+            body = self._read_json_body()
+            if tail == "/start":
+                result = overlay.start(click_through=body.get("clickThrough"))
+                self._json(200 if result.get("ok") else 500, result)
+                return True
+            if tail == "/stop":
+                self._json(200, overlay.stop())
+                return True
+            if "clickThrough" not in body:
+                self._json(400, {"error": "clickThrough (boolean) diperlukan"})
+                return True
+            result = overlay.set_click_through(bool(body.get("clickThrough")))
+            self._json(200 if result.get("ok") else 500, result)
+            return True
+        self._json(404, {"error": "endpoint tidak dikenal"})
+        return True
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > 4096:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
     # -- HTTP verbs --------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         route = urlparse(self.path).path
@@ -184,10 +231,18 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def serve(
-    root: Path, control: TrackerControl, tracker_port: int, ui_port: int = 0
+    root: Path,
+    control: TrackerControl,
+    tracker_port: int,
+    ui_port: int = 0,
+    overlay: OverlayController | None = None,
 ) -> tuple[AppServer, threading.Thread]:
     server = AppServer(
-        ("127.0.0.1", ui_port), root=root, control=control, tracker_port=tracker_port
+        ("127.0.0.1", ui_port),
+        root=root,
+        control=control,
+        tracker_port=tracker_port,
+        overlay=overlay,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -251,6 +306,194 @@ def default_storage_path() -> Path:
     return base / "astral-atlas"
 
 
+def overlay_url(url: str) -> str:
+    """Append ``overlay=1`` to the app URL so the UI renders the compact HUD."""
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}overlay=1"
+
+
+class OverlayController:
+    """Optional always-on-top HUD window with click-through mode.
+
+    The overlay is a second frameless pywebview window pointing at the same
+    local UI with ``?overlay=1``. It never touches the game window: it only
+    positions itself on the monitor showing the game, pins itself on Hyprland
+    (best effort) and can pass pointer input through to the game.
+
+    Creation is deferred until the desktop shell is running; before that
+    ``available`` is False and the control API reports it as unsupported.
+    """
+
+    def __init__(
+        self,
+        *,
+        url: str = "",
+        title: str = overlay_helpers.OVERLAY_TITLE,
+        width: int = overlay_helpers.OVERLAY_WIDTH,
+        height: int = overlay_helpers.OVERLAY_HEIGHT,
+        monitor: str | None = None,
+        click_through: bool = False,
+        screens_provider: Callable[[], list[Any]] | None = None,
+        window_factory: Callable[..., Any] | None = None,
+        pin: Callable[[str], bool] | None = None,
+        place: Callable[..., bool] | None = None,
+        pass_through: Callable[[Any, bool], bool] | None = None,
+        settle_seconds: float = 2.5,
+    ) -> None:
+        self.url = url
+        self.title = title
+        self.width = width
+        self.height = height
+        self.monitor = monitor
+        self.click_through = bool(click_through)
+        self.settle_seconds = settle_seconds
+        self._screens_provider = screens_provider
+        self._window_factory = window_factory
+        self._pin = pin or overlay_helpers.pin_on_hyprland
+        self._place = place or overlay_helpers.place_on_hyprland
+        self._pass_through = pass_through or overlay_helpers.pass_through
+        self._window: Any | None = None
+        self._error: str | None = None
+        self._placed_monitor: str | None = None
+        self._lock = threading.RLock()
+
+    # -- wiring ------------------------------------------------------------
+    def attach(
+        self,
+        window_factory: Callable[..., Any],
+        screens_provider: Callable[[], list[Any]] | None = None,
+    ) -> None:
+        """Give the controller pywebview's factory once the shell exists."""
+        self._window_factory = window_factory
+        if screens_provider is not None:
+            self._screens_provider = screens_provider
+
+    def _screens(self) -> list[Any]:
+        if self._screens_provider is None:
+            return []
+        try:
+            return list(self._screens_provider() or [])
+        except Exception:  # noqa: BLE001 - screens are best effort
+            return []
+
+    def _target_rect(self) -> tuple[overlay_helpers.Rect | None, str | None]:
+        name = self.monitor
+        if not name:
+            with contextlib.suppress(Exception):
+                from tracker.visibility import game_visible
+
+                visibility = game_visible()
+                name = visibility.monitor or None
+        rect = overlay_helpers.monitor_rect(name)
+        return rect, overlay_helpers.monitor_name(name)
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self, click_through: bool | None = None) -> dict[str, Any]:
+        with self._lock:
+            if self._window is not None:
+                return {"ok": True, **self.status()}
+            factory = self._window_factory
+            if factory is None:
+                return {"ok": False, "error": "Jendela desktop belum siap."}
+            if click_through is not None:
+                self.click_through = bool(click_through)
+            rect, monitor = self._target_rect()
+            x, y, screen = overlay_helpers.resolve_overlay_bounds(
+                self._screens(), rect, self.width, self.height
+            )
+            options: dict[str, Any] = {
+                "width": self.width,
+                "height": self.height,
+                "frameless": True,
+                "on_top": True,
+                "focus": False,
+                "resizable": False,
+                "easy_drag": True,
+                "background_color": "#041013",
+            }
+            if screen is not None:
+                options["screen"] = screen
+                options["x"] = x
+                options["y"] = y
+            try:
+                window = factory(self.title, overlay_url(self.url), **options)
+            except Exception as exc:  # noqa: BLE001 - surface to the UI
+                self._error = f"Overlay gagal dibuka: {exc}"
+                return {"ok": False, "error": self._error}
+            if window is None:
+                self._error = "Overlay tidak tersedia di lingkungan ini."
+                return {"ok": False, "error": self._error}
+            self._window = window
+            self._placed_monitor = monitor
+            self._error = None
+            with contextlib.suppress(Exception):
+                window.events.shown.wait(10)
+            # Wayland does not let a client position its own window, so the
+            # initial x/y is ignored and the compositor centers it. Hyprland
+            # can place it through hyprctl; elsewhere it stays centered.
+            # The compositor registers the new toplevel a moment after GTK
+            # shows it, so retry briefly instead of racing the client list.
+            placed = pinned = False
+            deadline = time.monotonic() + max(0.0, self.settle_seconds)
+            while not (placed and pinned):
+                if not placed and rect is not None:
+                    with contextlib.suppress(Exception):
+                        placed = bool(self._place(rect.x + x, rect.y + y, self.title))
+                if not pinned:
+                    with contextlib.suppress(Exception):
+                        pinned = bool(self._pin(self.title))
+                if (placed and pinned) or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.15)
+            if not placed and rect is not None:
+                with contextlib.suppress(Exception):
+                    window.move(x, y)
+            if self.click_through:
+                self._apply_click_through(True)
+            return {"ok": True, **self.status()}
+
+    def stop(self) -> dict[str, Any]:
+        with self._lock:
+            window = self._window
+            self._window = None
+            self._placed_monitor = None
+            if window is not None:
+                with contextlib.suppress(Exception):
+                    window.destroy()
+            return {"ok": True, **self.status()}
+
+    def _apply_click_through(self, enabled: bool) -> bool:
+        window = self._window
+        if window is None:
+            return False
+        native = getattr(window, "native", None)
+        try:
+            return bool(self._pass_through(native, enabled))
+        except Exception:  # noqa: BLE001 - best effort per platform
+            return False
+
+    def set_click_through(self, enabled: bool) -> dict[str, Any]:
+        with self._lock:
+            self.click_through = bool(enabled)
+            applied = self._apply_click_through(self.click_through)
+            return {
+                "ok": self._window is None or applied or not self.click_through,
+                **self.status(),
+                "applied": applied,
+            }
+
+    def status(self) -> dict[str, Any]:
+        window = self._window
+        running = window is not None
+        return {
+            "available": self._window_factory is not None,
+            "running": running,
+            "clickThrough": self.click_through if running else False,
+            "monitor": self._placed_monitor,
+            "error": self._error,
+        }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="UI server port (0 = any free port)")
@@ -284,6 +527,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--headless", action="store_true", help="Serve only (print the URL) without a window"
     )
+    parser.add_argument(
+        "--overlay",
+        action="store_true",
+        help="Open the always-on-top HUD overlay window when the app starts",
+    )
+    parser.add_argument(
+        "--overlay-monitor",
+        default=None,
+        metavar="NAME",
+        help="Monitor for the overlay (default: the monitor showing the game)",
+    )
+    parser.add_argument(
+        "--overlay-click-through",
+        action="store_true",
+        help="Let pointer input pass through the overlay to the game",
+    )
     return parser
 
 
@@ -295,6 +554,10 @@ def main(argv: list[str] | None = None) -> int:
         fps=args.fps,
         output=args.output,
         game_class=args.game_class,
+    )
+    overlay = OverlayController(
+        monitor=args.overlay_monitor,
+        click_through=args.overlay_click_through,
     )
 
     if args.dev:
@@ -311,14 +574,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         port = args.port or find_free_port(DEFAULT_UI_PORT)
+        overlay.url = ""
         server, _thread = serve(
-            args.dist, control, args.tracker_port, ui_port=port
+            args.dist, control, args.tracker_port, ui_port=port, overlay=overlay
         )
         url = f"http://127.0.0.1:{server.server_address[1]}/"
         if not wait_for_server(url, timeout=5.0):
             print(f"error: server UI tidak merespons di {url}", file=sys.stderr)
             server.shutdown()
             return 1
+        overlay.url = url
         if args.headless:
             print(url, flush=True)
             try:
@@ -330,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
                 server.shutdown()
             return 0
 
+    overlay.url = url
     try:
         import webview
     except ImportError:
@@ -358,6 +624,16 @@ def main(argv: list[str] | None = None) -> int:
         min_size=(980, 640),
         background_color="#041013",
     )
+    overlay.attach(webview.create_window, lambda: webview.screens)
+    if args.overlay:
+        def open_overlay() -> None:
+            # Wait for the main window to be shown so the overlay is created
+            # from the GUI thread (pywebview child windows use idle_add).
+            with contextlib.suppress(Exception):
+                webview.windows[0].events.shown.wait(15)
+            overlay.start()
+
+        threading.Thread(target=open_overlay, daemon=True).start()
     try:
         # private_mode=False + a stable storage directory is what makes the
         # "found" marks, the active chart and the dot offsets survive a
@@ -367,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: jendela aplikasi gagal dibuka: {exc}", file=sys.stderr)
         return 1
     finally:
+        overlay.stop()
         control.shutdown()
         if not args.dev:
             with contextlib.suppress(Exception):
