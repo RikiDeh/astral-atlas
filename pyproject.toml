@@ -9,6 +9,7 @@ description = "Live character-position tracking for Wuthering Waves via passive 
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "RikiDeh" }]
+license = { file = "LICENSE" }
 dependencies = [
     "opencv-python>=4.9",
     "numpy>=1.26",
