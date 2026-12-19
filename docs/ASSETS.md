@@ -54,8 +54,8 @@ python scripts/build_bundle.py        # opsional: bundle Linux onedir
 Langkah manual lain yang tidak tercakup updater:
 
 - **Model OCR CTC:** `python scripts/fetch_ctc_model.py` (SHA-256 dicek; model 1 MB, GPL-3.0).
-- **Ikon marker Kuro:** `python scripts/import_kuro_assets.py --region all` (mengunduh ikon + data teks Kuro ke `assets/marker_icons/`).
-- **Preview wuthering.gg (opsional, untuk alignment):** `python scripts/fetch_wgg_previews.py`.
+- **Ikon marker Kuro:** `python scripts/import_kuro_assets.py --region all` (mengunduh metadata Kuro + `icon-manifest.json` IMAO lalu menyimpan ikon per tipe ke `assets/marker_icons/`).
+- **Preview wuthering.gg (opsional, untuk alignment):** `python scripts/fetch_wgg_previews.py` (butuh `wgg_data.json`; `align_appsample_regions.py` tetap jalan tanpa file ini, hanya melewati cek silang wgg).
 
 ### Jika situs appsample berubah
 

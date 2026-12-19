@@ -387,6 +387,60 @@ def export_region_markers(
     return len(exported)
 
 
+def download_marker_icons(
+    icons_dir: Path,
+    *,
+    manifest: dict[str, Any],
+    workers: int = 8,
+    refresh: bool = False,
+) -> dict[str, int]:
+    """Download per-type marker icons listed in IMAO's ``icon-manifest.json``.
+
+    The manifest maps a marker type id (``310000620``) to a repo-relative path
+    (``icons/icon-0000.png``); each icon is a small PNG served from the same
+    raw GitHub tree as the other IMAO metadata. Existing files are kept unless
+    ``refresh`` is set, so reruns only fetch what is missing.
+    """
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    entries = manifest.get("icons") if isinstance(manifest, dict) else None
+    if not isinstance(entries, dict):
+        print("warning: icon-manifest.json has no 'icons' table; skipping icons")
+        return {"written": 0, "skipped": 0, "failed": 0}
+    jobs: list[tuple[str, str, Path]] = []
+    skipped = 0
+    for type_id, relative in entries.items():
+        if not isinstance(type_id, str) or not isinstance(relative, str):
+            continue
+        dest = icons_dir / f"{type_id}.png"
+        if dest.is_file() and dest.stat().st_size > 0 and not refresh:
+            skipped += 1
+            continue
+        jobs.append((type_id, relative, dest))
+    if not jobs:
+        return {"written": 0, "skipped": skipped, "failed": 0}
+
+    def fetch_one(job: tuple[str, str, Path]) -> bool:
+        _type_id, relative, dest = job
+        url = f"{IMAO_RAW_BASE}/Assets/KuroMap/{relative}"
+        try:
+            data = fetch_bytes(url)
+        except Exception:  # noqa: BLE001 - a missing icon is not fatal
+            return False
+        if not data.startswith(b"\x89PNG"):
+            return False
+        dest.write_bytes(data)
+        return True
+
+    failed = 0
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for ok in pool.map(fetch_one, jobs):
+            if not ok:
+                failed += 1
+    written = len(jobs) - failed
+    print(f"marker icons: {written} downloaded, {skipped} cached, {failed} failed -> {icons_dir}")
+    return {"written": written, "skipped": skipped, "failed": failed}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Import Wuthering Waves maps and markers into local assets/.",
@@ -460,6 +514,17 @@ def main(argv: list[str] | None = None) -> int:
     filter_lookup = build_filter_lookup(filter_items_data)
     zh_to_en = build_zh_to_en_map(cache_dir, refresh=args.refresh_meta)
     marker_icons_dir = ROOT / "assets" / "marker_icons"
+    icon_manifest = fetch_cached_json(
+        f"{IMAO_RAW_BASE}/Assets/KuroMap/icon-manifest.json",
+        cache_dir / "icon-manifest.json",
+        refresh=args.refresh_meta,
+    )
+    download_marker_icons(
+        marker_icons_dir,
+        manifest=icon_manifest,
+        workers=args.workers,
+        refresh=args.refresh_meta,
+    )
     type_info = build_type_info(
         filter_items_data,
         zh_to_en,
