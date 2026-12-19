@@ -47,9 +47,12 @@ from tracker.coordinates import (  # noqa: E402
     load_all_regions,
     resolve_matches,
 )
-from tracker.ctc import CtcReader, resolve_model_path  # noqa: E402
+from tracker.ctc import (  # noqa: E402
+    CtcReader,
+    resolve_model_path,
+)
 from tracker.gate import LOCKED, PAUSED, SEARCHING, FixGate  # noqa: E402
-from tracker.geometry import Region  # noqa: E402
+from tracker.geometry import Region, pillarbox_offsets  # noqa: E402
 from tracker.ocr import (  # noqa: E402
     TIGHT_FRACTION,
     WIDE_FRACTION,
@@ -114,11 +117,23 @@ def capture_is_stale(now_mono: float, last_fresh_at: float) -> bool:
     return now_mono - last_fresh_at > CAPTURE_STALE_SECONDS
 
 
+def band_width_for(width: int, height: int) -> int:
+    """Width of the HUD band, widened when an ultrawide screen pillarboxes the game.
+
+    A 21:9/32:9 monitor either stretches the HUD to the screen edge (x=0) or
+    centers a 16:9 image, pushing the readout right by the pillarbox bar. The
+    band starts at x=0 and must cover both, or the readout would sit outside it.
+    """
+    base = max(1, int(BAND_X1 * width / REFERENCE_SIZE[0]))
+    shift = max(pillarbox_offsets(width, height), default=0)
+    return min(width, base + shift)
+
+
 def band_from_full(image):
     height, width = image.shape[:2]
     y0 = int(BAND_Y[0] * height / REFERENCE_SIZE[1])
     y1 = int(BAND_Y[1] * height / REFERENCE_SIZE[1])
-    x1 = max(1, int(BAND_X1 * width / REFERENCE_SIZE[0]))
+    x1 = band_width_for(width, height)
     return image[y0:y1, 0:x1]
 
 
@@ -130,11 +145,10 @@ def band_region_for(size: tuple[int, int]) -> Region:
     """The bottom-left coordinate band for a captured surface of ``size``."""
     width, height = size
     sy = height / REFERENCE_SIZE[1]
-    sx = width / REFERENCE_SIZE[0]
     return Region(
         x=0,
         y=int(BAND_Y[0] * sy),
-        width=max(1, int(BAND_X1 * sx)),
+        width=band_width_for(width, height),
         height=max(1, int(round((BAND_Y[1] - BAND_Y[0]) * sy))),
     )
 
@@ -169,6 +183,10 @@ def create_capture_backend(name: str, output: str | None = None):
     from tracker.capture import create_backend
 
     if name == "grim":
+        return create_backend(name, output=output)
+    if name == "mss":
+        # mss can target a monitor by name too, so the multi-monitor follow
+        # works on X11 as well as with grim.
         return create_backend(name, output=output)
     return create_backend(name)
 
@@ -422,7 +440,11 @@ async def run(args: argparse.Namespace) -> int:
                 y0 = reader_box[0] - band_origin[1] if reader_box else 0
                 strip = reader_box[1] if reader_box else 0
                 width = reader_box[2] if reader_box else 0
-                crop = frame[max(0, y0) : max(0, y0) + strip, 0:width]
+                # On a pillarboxed ultrawide the readout starts right of the
+                # black bar; crop where the reader last found it so the
+                # frame-diff skip compares the actual readout pixels.
+                x0 = int(getattr(reader, "readout_x", 0) or 0)
+                crop = frame[max(0, y0) : max(0, y0) + strip, x0 : x0 + width]
 
                 # Frame-diff skip (FR-4): the game redraws the same pixels when
                 # standing still or in a menu, and identical pixels cannot hold

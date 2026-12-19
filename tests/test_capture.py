@@ -124,6 +124,141 @@ def test_mss_note_mentions_platform() -> None:
     assert MssBackend.platform_note()
 
 
+def _fake_mss_monitors() -> list[dict[str, object]]:
+    # mss index 0 is the virtual "all monitors" rectangle.
+    return [
+        {"left": 0, "top": 0, "width": 4480, "height": 1440},
+        {"left": 0, "top": 0, "width": 1920, "height": 1080, "output": "eDP-1", "is_primary": False},
+        {"left": 1920, "top": 0, "width": 2560, "height": 1440, "output": "HDMI-A-1", "is_primary": False},
+    ]
+
+
+def test_mss_select_monitor_matches_output_and_falls_back() -> None:
+    from tracker.capture.mss_backend import select_monitor
+
+    monitors = _fake_mss_monitors()
+    assert select_monitor(monitors, "HDMI-A-1") is monitors[2]
+    # Substring and case-insensitive matching, as a user would type it.
+    assert select_monitor(monitors, "hdmi") is monitors[2]
+    # Unknown name falls back to the primary monitor, then to the first one.
+    assert select_monitor(monitors, "DP-9") is monitors[1]
+    assert select_monitor(monitors, None) is monitors[1]
+    assert select_monitor([{"left": 0, "top": 0, "width": 1, "height": 1}], "x") is None
+
+
+def test_mss_select_output_retargets_monitor(monkeypatch) -> None:
+    class FakeMss:
+        monitors = _fake_mss_monitors()
+
+        def close(self) -> None:
+            pass
+
+    import mss as mss_module
+
+    monkeypatch.setattr(mss_module, "MSS", lambda: FakeMss())
+    backend = MssBackend()
+    backend.start()
+    try:
+        assert backend.screen_size() == Size(1920, 1080)
+        assert backend.output == "eDP-1"
+        assert backend.select_output("HDMI-A-1") is True
+        assert backend.screen_size() == Size(2560, 1440)
+        assert backend.output == "HDMI-A-1"
+        # Same monitor again is a no-op, so the OCR box is not rebound.
+        assert backend.select_output("HDMI-A-1") is False
+        # Passing None goes back to the primary monitor.
+        assert backend.select_output(None) is True
+        assert backend.screen_size() == Size(1920, 1080)
+    finally:
+        backend.stop()
+
+
+def test_mss_grab_region_is_relative_to_selected_monitor(monkeypatch) -> None:
+    class FakeMss:
+        monitors = _fake_mss_monitors()
+        grabbed: dict[str, int] | None = None
+
+        def close(self) -> None:
+            pass
+
+        def grab(self, target: dict[str, int]) -> np.ndarray:
+            self.grabbed = dict(target)
+            width, height = target["width"], target["height"]
+            return np.zeros((height, width, 4), dtype=np.uint8)
+
+    fake = FakeMss()
+    import mss as mss_module
+
+    monkeypatch.setattr(mss_module, "MSS", lambda: fake)
+    backend = MssBackend(output="HDMI-A-1")
+    backend.start()
+    try:
+        frame = backend.grab(Region(0, 1373, 704, 67))
+        assert fake.grabbed == {"left": 1920, "top": 1373, "width": 704, "height": 67}
+        assert frame.image.shape == (67, 704, 3)
+    finally:
+        backend.stop()
+
+
+def test_mss_output_is_passed_through_create_backend(monkeypatch) -> None:
+    import mss as mss_module
+
+    class FakeMss:
+        monitors = _fake_mss_monitors()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(mss_module, "MSS", lambda: FakeMss())
+    backend = create_backend("mss", output="HDMI-A-1")
+    assert isinstance(backend, MssBackend)
+    assert backend.requested_output == "HDMI-A-1"
+
+
+def test_bettercam_normalizes_bgra_and_rejects_garbage() -> None:
+    from tracker.capture.bettercam_backend import BetterCamBackend
+
+    backend = BetterCamBackend()
+    bgra = np.full((4, 6, 4), 200, dtype=np.uint8)
+    assert backend._normalize(bgra).shape == (4, 6, 3)
+    bgr = np.full((4, 6, 3), 10, dtype=np.uint8)
+    assert backend._normalize(bgr) is bgr
+    with pytest.raises(CaptureError, match="empty"):
+        backend._normalize(None)
+    with pytest.raises(CaptureError, match="shape"):
+        backend._normalize(np.zeros((4, 6), dtype=np.uint8))
+
+
+def test_bettercam_grab_forwards_inclusive_region_box() -> None:
+    from tracker.capture.bettercam_backend import BetterCamBackend
+
+    class FakeCamera:
+        def __init__(self) -> None:
+            self.region: tuple[int, int, int, int] | None = None
+            self.released = False
+
+        def grab(self, region: tuple[int, int, int, int] | None = None):
+            self.region = region
+            return np.zeros((10, 20, 4), dtype=np.uint8)
+
+        def release(self) -> None:
+            self.released = True
+
+    camera = FakeCamera()
+    backend = BetterCamBackend()
+    backend._camera = camera
+    backend._started = True
+    backend._screen_size = Size(1920, 1080)
+    try:
+        frame = backend.grab(Region(10, 20, 30, 40))
+        # BetterCam uses inclusive (left, top, right, bottom).
+        assert camera.region == (10, 20, 39, 59)
+        assert frame.image.shape == (10, 20, 3)
+    finally:
+        backend.stop()
+    assert camera.released is True
+
+
 def test_grim_select_output_retargets_monitor() -> None:
     backend = GrimBackend()
     monitors = [

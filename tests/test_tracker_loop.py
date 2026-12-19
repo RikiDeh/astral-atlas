@@ -66,9 +66,22 @@ def test_band_region_scales_with_resolution(tracker_script) -> None:
     qhd = tracker_script.band_region_for((2560, 1440))
     assert qhd.y == 1373
     assert qhd.width > band.width
+    # Ultrawide: the band widens to reach a pillarboxed readout.
+    ultrawide = tracker_script.band_region_for((3440, 1440))
+    assert ultrawide.width == int(440 * 3440 / 1920) + 760
+    assert ultrawide.right <= 3440
     # The band stays inside the frame at every common aspect ratio.
-    for size in ((1920, 1080), (2560, 1440), (1920, 1200), (1280, 720)):
+    for size in (
+        (1920, 1080),
+        (2560, 1440),
+        (1920, 1200),
+        (1280, 720),
+        (3440, 1440),
+        (5120, 1440),
+        (2560, 1080),
+    ):
         region = tracker_script.band_region_for(size)
+        assert region.x == 0
         assert region.y + region.height <= size[1]
         assert region.x + region.width <= size[0]
 
@@ -106,4 +119,6 @@ def test_create_capture_backend_forwards_output_only_to_grim(
     tracker_script.create_capture_backend("grim", "HDMI-A-1")
     assert captured == {"name": "grim", "options": {"output": "HDMI-A-1"}}
     tracker_script.create_capture_backend("mss", "HDMI-A-1")
-    assert captured == {"name": "mss", "options": {}}
+    assert captured == {"name": "mss", "options": {"output": "HDMI-A-1"}}
+    tracker_script.create_capture_backend("bettercam", "HDMI-A-1")
+    assert captured == {"name": "bettercam", "options": {}}
