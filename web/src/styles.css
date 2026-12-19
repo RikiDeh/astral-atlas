@@ -2852,3 +2852,179 @@ time {
 .app--unfocused *::after {
   animation-play-state: paused !important;
 }
+
+/* ---------- HUD overlay control ----------------------------------------- */
+
+.overlay-control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 16px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.overlay-control__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.overlay-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.overlay-state__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.overlay-state.is-on {
+  color: var(--mint);
+}
+
+.overlay-state.is-on .overlay-state__dot {
+  background: var(--mint);
+  box-shadow: 0 0 7px var(--mint);
+}
+
+.overlay-control__hint {
+  margin: 0;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--muted);
+}
+
+.overlay-control__actions {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.overlay-control__through.is-on {
+  border-color: rgba(111, 227, 198, 0.4);
+  color: var(--mint);
+  background: rgba(111, 227, 198, 0.08);
+}
+
+/* Quick-mark toast reuses the notice box, with the mint tone. */
+.notice--quick {
+  top: auto;
+  bottom: 78px;
+  border-color: rgba(111, 227, 198, 0.35);
+}
+
+/* ---------- Overlay window (?overlay=1) --------------------------------- */
+
+html:has(.overlay-hud),
+body:has(.overlay-hud) {
+  background: transparent;
+}
+
+.overlay-hud {
+  --overlay-tone: var(--brass);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 100dvh;
+  padding: 10px 14px 11px;
+  overflow: hidden;
+  background: rgba(4, 16, 19, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--bone);
+  font-family: var(--sans);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.overlay-hud--locked {
+  --overlay-tone: var(--mint);
+}
+
+.overlay-hud--paused {
+  --overlay-tone: var(--amber);
+}
+
+.overlay-hud--lost-lock {
+  --overlay-tone: var(--coral);
+}
+
+.overlay-hud--disconnected {
+  --overlay-tone: var(--slate);
+}
+
+.overlay-hud__row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.overlay-hud__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--overlay-tone);
+  box-shadow: 0 0 8px var(--overlay-tone);
+}
+
+.overlay-hud__state {
+  color: var(--overlay-tone);
+  font-weight: 600;
+}
+
+.overlay-hud__link {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.overlay-hud__coords {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 22px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-hud__coords em {
+  margin-right: 5px;
+  font-family: var(--sans);
+  font-style: normal;
+  font-weight: 500;
+  font-size: 8.5px;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+
+.overlay-hud__meter {
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.overlay-hud__meter span {
+  display: block;
+  height: 100%;
+  background: var(--overlay-tone);
+  transition: width 0.2s ease;
+}

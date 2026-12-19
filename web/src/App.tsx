@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MapCanvas, type MapFocus } from "./components/MapCanvas";
 import { MarkerPanel, type CategoryInfo } from "./components/MarkerPanel";
+import { OverlayControl } from "./components/OverlayControl";
+import { OverlayHud } from "./components/OverlayHud";
 import { TelemetryPanel } from "./components/TelemetryPanel";
 import { TopBar } from "./components/TopBar";
 import { stateLabel } from "./components/StatusBadge";
 import { useCollected } from "./hooks/useCollected";
+import { useOverlayControl } from "./hooks/useOverlayControl";
 import { useTrackerControl } from "./hooks/useTrackerControl";
 import { useTrackerSocket } from "./hooks/useTrackerSocket";
 import { categoryColor, defaultWsUrl } from "./lib/mapCoords";
@@ -14,6 +17,7 @@ import {
   loadRegions,
   type MarkersLoad,
 } from "./lib/mapData";
+import { nearestMarker, quickMarkRadius } from "./lib/quickMark";
 import type {
   MapRegion,
   TrackState,
@@ -192,6 +196,14 @@ function BootScreen({ failed = false }: { failed?: boolean }) {
 }
 
 export default function App() {
+  const overlayMode =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("overlay") === "1";
+  if (overlayMode) return <OverlayHud />;
+  return <AtlasApp />;
+}
+
+function AtlasApp() {
   const [markersLoad, setMarkersLoad] = useState<{
     regionId: string | null;
     load: MarkersLoad;
@@ -244,6 +256,8 @@ export default function App() {
   const wsUrl = useMemo(() => resolveWsUrl(desktopPort), [desktopPort]);
   const { payload, status } = useTrackerSocket(wsUrl);
   const trackerControl = useTrackerControl();
+  const overlayControl = useOverlayControl();
+  const [quickMarkNotice, setQuickMarkNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -485,6 +499,53 @@ export default function App() {
     setSelectedId(id);
   }, []);
 
+  // Quick-mark hotkey (Q): mark the nearest marker to the live dot as found,
+  // or unmark it. Works from any panel; skips typing in inputs and modifier
+  // combinations. The radius scales with the chart width so it feels the same
+  // on every map.
+  useEffect(() => {
+    const onQuickMark = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "q" || event.repeat) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!activeRegion) return;
+      const point = matchOnMap(activeRegion, payload);
+      if (!point) {
+        setQuickMarkNotice("Quick-mark: no live fix to mark yet.");
+        return;
+      }
+      const hit = nearestMarker(markers, point, quickMarkRadius(activeRegion.width));
+      if (!hit) {
+        setQuickMarkNotice("Quick-mark: no marker within reach of the live fix.");
+        return;
+      }
+      const wasCollected = collected.has(hit.marker.id);
+      toggle(hit.marker.id);
+      setSelectedId(hit.marker.id);
+      setQuickMarkNotice(
+        `${wasCollected ? "Unmarked" : "Marked"} ${hit.marker.name} (${Math.round(hit.distance)} px away).`,
+      );
+    };
+    window.addEventListener("keydown", onQuickMark);
+    return () => window.removeEventListener("keydown", onQuickMark);
+  }, [activeRegion, payload, markers, collected, toggle]);
+
+  // The quick-mark toast fades after a few seconds; the aria-live region
+  // already announces the result to screen readers.
+  useEffect(() => {
+    if (quickMarkNotice === null) return;
+    const timer = window.setTimeout(() => setQuickMarkNotice(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [quickMarkNotice]);
+
   // Derive the active manifest synchronously from the selected region so a map
   // switch never mounts the new tile URL with the previous region's bounds
   // (that race requested phantom edge tiles and lit the missing-pyramid toast).
@@ -569,6 +630,7 @@ export default function App() {
             wsUrl={wsUrl}
             trackerControl={trackerControl}
           />
+          <OverlayControl control={overlayControl} />
           <div className="legend hud-panel" aria-label="Map legend">
             <p className="micro-label">Reading the chart</p>
             <dl className="legend__list">
@@ -631,6 +693,15 @@ export default function App() {
           </div>
         ) : null}
 
+        {quickMarkNotice !== null ? (
+          <div className="notice notice--quick hud-panel" role="status">
+            <div>
+              <p className="micro-label">Quick-mark · Q</p>
+              <p>{quickMarkNotice}</p>
+            </div>
+          </div>
+        ) : null}
+
         <p className="sr-only" aria-live="polite">
           Tracker {stateLabel(state).toLowerCase()}, confidence{" "}
           {Math.round(Math.min(1, Math.max(0, confidence)) * 100)} percent.
@@ -639,7 +710,7 @@ export default function App() {
 
       <footer className="footerstrip">
         <span className="footerstrip__hint">
-          Drag to pan · Scroll to zoom · Click a marker to inspect
+          Drag to pan · Scroll to zoom · Click a marker · Q marks nearest to the live fix
         </span>
         <span className="footerstrip__mid">
           Zoom 0–{manifest.maxZoom} · {manifest.tileCount} tiles
