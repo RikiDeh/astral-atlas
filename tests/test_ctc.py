@@ -10,13 +10,15 @@ from tracker.ctc import (
     CLASS_COUNT,
     DEFAULT_MODEL,
     MIN_CONFIDENCE,
-    ROOT,
     CtcReader,
     decode_ctc,
     parse_readout,
     prepare_input,
     readout_box,
 )
+from tracker.paths import source_root
+
+ROOT = source_root()
 
 
 def _logits(indices: list[int], steps: int = 24) -> np.ndarray:

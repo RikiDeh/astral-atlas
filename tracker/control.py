@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .paths import is_frozen
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run_coord_tracker.py"
 DEFAULT_PORT = 8765
@@ -38,6 +40,8 @@ def _default_python() -> str:
     override = os.environ.get("WUWA_PYTHON")
     if override:
         return override
+    if is_frozen():
+        return sys.executable
     local = ROOT / ".venv" / ("Scripts/python.exe" if sys.platform.startswith("win") else "bin/python")
     if local.is_file():
         return str(local)
@@ -156,7 +160,9 @@ class TrackerControl:
         game_class: str | None = None,
         extra_args: tuple[str, ...] = (),
         env: dict[str, str] | None = None,
+        frozen: bool | None = None,
     ) -> None:
+        self.frozen = is_frozen() if frozen is None else frozen
         self.python = python or _default_python()
         self.script = script or SCRIPT
         self.port = port
@@ -220,9 +226,19 @@ class TrackerControl:
             return
 
     # -- lifecycle ---------------------------------------------------------
+    def _command(self) -> list[str]:
+        """Argv prefix that starts the tracker.
+
+        In a source checkout it runs ``run_coord_tracker.py`` with the venv
+        interpreter. A frozen bundle re-invokes its own executable with
+        ``--run-tracker``, which the entry point dispatches to the same script.
+        """
+        if self.frozen:
+            return [sys.executable, "--run-tracker"]
+        return [self.python, str(self.script)]
+
     def _args(self) -> list[str]:
         args = [
-            str(self.script),
             "--backend",
             self.backend,
             "--fps",
@@ -247,7 +263,7 @@ class TrackerControl:
                 self._phase = "error"
                 self._detail = f"Python tidak ditemukan: {self.python}"
                 return {"ok": False, "error": self._detail}
-            if not Path(self.script).is_file():
+            if not self.frozen and not Path(self.script).is_file():
                 self._phase = "error"
                 self._detail = f"Tracker script tidak ditemukan: {self.script}"
                 return {"ok": False, "error": self._detail}
@@ -263,8 +279,8 @@ class TrackerControl:
             self._stopping = False
             try:
                 child = subprocess.Popen(
-                    [self.python, *self._args()],
-                    cwd=str(ROOT),
+                    [*self._command(), *self._args()],
+                    cwd=str(Path.home() if self.frozen else ROOT),
                     env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -143,6 +144,49 @@ def test_tracker_control_forwards_monitor_and_game_class(tmp_path) -> None:
     args = control._args()
     assert args[args.index("--output") + 1] == "HDMI-A-1"
     assert args[args.index("--game-class") + 1] == "mygame,other"
+    assert control._command() == [control.python, str(tmp_path / "tracker.py")]
+
+
+def test_frozen_tracker_reinvokes_bundle_with_run_tracker(tmp_path) -> None:
+    control = TrackerControl(
+        script=tmp_path / "tracker.py",
+        frozen=True,
+        output="HDMI-A-1",
+    )
+    assert control._command() == [sys.executable, "--run-tracker"]
+    assert control._args()[0] == "--backend"
+    # The frozen path has no loose script on disk, so it must not be checked.
+    assert not (tmp_path / "tracker.py").exists()
+
+
+def test_frozen_start_reaches_spawn_without_loose_script(tmp_path, monkeypatch) -> None:
+    control = TrackerControl(script=tmp_path / "missing.py", frozen=True)
+    seen: dict[str, object] = {}
+
+    class FakeProcess:
+        pid = 1234
+        stdout = None
+        stderr = None
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+    def fake_popen(command, **kwargs):
+        seen["command"] = command
+        seen["cwd"] = kwargs.get("cwd")
+        return FakeProcess()
+
+    monkeypatch.setattr("tracker.control.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("tracker.control.reveal_share_picker", lambda: None)
+    result = control.start()
+    assert result == {"ok": True}
+    command = seen["command"]
+    assert command[:2] == [sys.executable, "--run-tracker"]
+    assert seen["cwd"] == str(Path.home())
+    control.shutdown()
 
 
 def test_loopback_detection(desktop_script) -> None:

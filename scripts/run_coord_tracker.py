@@ -55,6 +55,7 @@ from tracker.ocr import (  # noqa: E402
     WIDE_FRACTION,
     CoordinateReader,
 )
+from tracker.paths import bundle_root  # noqa: E402
 from tracker.server import ServerError, TrackerServer  # noqa: E402
 from tracker.visibility import game_visible, resolve_game_classes  # noqa: E402
 
@@ -212,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--maps",
         type=Path,
-        default=ROOT / "assets" / "appsample_cache" / "maps",
+        default=bundle_root() / "assets" / "appsample_cache" / "maps",
         help="Chart manifests used to resolve HUD coordinates",
     )
     parser.add_argument(

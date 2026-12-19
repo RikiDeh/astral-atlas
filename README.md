@@ -11,7 +11,10 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 - **Phase 0–4:** selesai — capture pasif, kalibrasi, CV engine, WebSocket bridge, dan web UI Leaflet.
 - **Phase 5 (mode OCR koordinat):** selesai — HUD `X,Y,Z` dibaca model CTC 1 MB, dipetakan ke 15 chart appsample dengan affine terkalibrasi; 15.547 marker + ikon appsample.
 - **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (default platform; portal opt-in) sehingga Windows/X11 ikut jalan. `localStorage` bertahan antar-launch (port UI stabil + storage persisten).
-- **Phase 7 (berikutnya):** uji live lintas platform (Windows/X11), overlay always-on-top, dan paket installer.
+- **Phase 7 (sebagian selesai):**
+  - **Launcher Linux + ikon Astral Atlas:** `scripts/install_launcher.py` memasang `.desktop` + ikon hicolor 16–512 px/SVG ke `~/.local/share`, sehingga aplikasi bisa dibuka dari menu/rofi tanpa terminal; `--uninstall` menghapusnya.
+  - **Bundle Linux onedir (PyInstaller):** `scripts/build_bundle.py` membangun `dist/AstralAtlas/` (510 MB / 536 MB blok disk) berisi UI `web/dist`, model CTC 1 MB, manifest/mask chart, dan helper portal; tanpa `assets/maps`, cache chart appsample, atau RapidOCR. Diuji dari salinan `/tmp`: `--help`, `--run-tracker --help`, HTTP headless (15 region, marker, tile WebP, ikon), OCR offline -> `LOCKED mengzhou`, jendela WebKitGTK terbuka, dan backend `mss` start.
+  - **Belum diuji/ditunda:** live Windows, live X11 `mss`, uji live multi-monitor, overlay always-on-top, alur update aset, hotkey quick-mark, dan ultrawide.
 
 **Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
 
@@ -31,15 +34,42 @@ python scripts/fetch_appsample_tiles.py                         # tile chart app
 python scripts/build_web_regions.py --all                       # tile WebP + marker + regions.json
 python scripts/fetch_ctc_model.py                               # model OCR 1 MB
 
-# 2. Build UI sekali, lalu jalankan aplikasinya
+# 2. Build UI sekali, jalankan aplikasinya, lalu pasang launcher menu/rofi
 cd web && npm install && npm run build && cd ..
 python scripts/run_desktop.py
+python scripts/install_launcher.py     # .desktop + ikon; --uninstall untuk menghapus
 ```
 
 `run_desktop.py` menyajikan `web/dist` di `127.0.0.1` (port tetap 17500) lalu
 membuka jendela native: WebKitGTK di Linux, WebView2 di Windows, WKWebView di
 macOS. Tombol **Start tracker** di panel *Capture process* langsung menyalakan
 tracker; tidak perlu terminal kedua.
+
+### Launcher Linux & bundle onedir
+
+```bash
+# Launcher menu aplikasi/rofi (membangun web/dist bila belum ada)
+python scripts/install_launcher.py
+python scripts/install_launcher.py --uninstall
+
+# Bundle onedir (butuh ekstra bundle: PyInstaller)
+pip install -e ".[dev,desktop,bundle]"
+python scripts/build_bundle.py             # -> dist/AstralAtlas/ (git-ignored)
+./dist/AstralAtlas/AstralAtlas
+```
+
+- Launcher memasang `~/.local/share/applications/astral-atlas.desktop` dan ikon
+  `astral-atlas` ke `~/.local/share/icons/hicolor/`, lalu aplikasi muncul di
+  menu/rofi sebagai **Astral Atlas** tanpa terminal. `--dry-run`, `--no-build`,
+  `--python`, `--applications-dir`, dan `--icons-dir` tersedia.
+- Bundle onedir berukuran **510 MB** (`du -sh` 536 MB), terdiri dari UI
+  `web/dist`, model CTC 1 MB, manifest/mask chart, helper portal, dan dependensi
+  Python (OpenCV, ONNX Runtime, NumPy, websockets, pywebview, mss). `assets/maps`,
+  `assets/appsample_cache/charts`, cache tile/kuro, dan RapidOCR tidak ikut.
+- Dependensi sistem **tidak** dibungkus: `grim` (Wayland), WebKitGTK 4.1 +
+  PyGObject untuk Python 3.14 sistem, dan untuk `--backend portal`: xdg-desktop-portal,
+  PipeWire, GStreamer `pipewiresrc`, serta system Python dengan `dbus`/PyGObject.
+  Detail build, smoke test, batasan, dan uninstall ada di `docs/SETUP.md`.
 
 - Linux butuh WebKitGTK + PyGObject dari distro (`webkit2gtk-4.1`, `python-gobject`);
   skrip menambahkan `site-packages` sistem ke path kalau venv tidak punya `gi`.
@@ -152,11 +182,15 @@ wuwa-live-map/
 │   ├── PRD.md              # Product Requirements Document
 │   └── SETUP.md            # Setup, kalibrasi, dan troubleshooting
 ├── scripts/                # CLI: capture, kalibrasi, tile, probe, runner
-│   └── run_desktop.py      # Jendela aplikasi native (pywebview) + server lokal
+│   ├── run_desktop.py      # Jendela aplikasi native (pywebview) + server lokal
+│   ├── install_launcher.py # Pasang/hapus launcher .desktop + ikon Linux
+│   └── build_bundle.py     # Build + smoke test bundle onedir PyInstaller
+├── packaging/              # Template .desktop, ikon Astral Atlas, spec bundle
 ├── tracker/                # Python tracker agent
 │   ├── capture/            # Passive capture backends (grim/mss/bettercam/portal)
 │   ├── cv/                 # Matcher, donut mask, stability/state machine
-│   ├── control.py          # Start/stop tracker untuk app desktop & dev server
+│   ├── control.py          # Start/stop tracker (source & frozen --run-tracker)
+│   ├── paths.py            # Resolusi path source checkout vs bundle _MEIPASS
 │   ├── calibration.py      # ROI picker & two-point scale math
 │   ├── config.py           # Config schema + calibration binding
 │   ├── geometry.py         # Region/Size value objects
@@ -196,6 +230,7 @@ cd web && npm run build          # TypeScript + Vite production build
 ```
 
 ## Catatan Aset & Keamanan
-- Gambar peta, tile hasil generate, marker, ikon, `regions.json`, dan `config.json` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan aset secara lokal.
+- Gambar peta, tile hasil generate, marker, ikon, `regions.json`, `config.json`, `web/dist`, `build/`, dan `dist/` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan aset secara lokal.
 - Tracker hanya membaca piksel layar lewat API OS; tidak membuka proses game, tidak membaca memori, dan tidak mengirim input.
+- Bundle Linux hanya untuk penggunaan pribadi: jangan mendistribusikan ulang gambar peta, marker, atau ikon game di dalamnya. Model CTC dari IMAO berlisensi GPL-3.0; RapidOCR tidak disertakan dalam bundle. Periksa lisensi dependensi Python sebelum redistribusi.
 - Proyek ini tidak berafiliasi dengan Kuro Games. Semua aset game adalah hak cipta pemiliknya.

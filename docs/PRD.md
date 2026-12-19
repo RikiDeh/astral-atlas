@@ -150,6 +150,18 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **FR-22a:** Override aman untuk lingkungan berbeda: `--game-class` / env
   `WUWA_GAME_CLASSES` mengganti token class window game untuk visibility gate,
   dan `--output` memilih monitor `grim` bila `hyprctl` tidak tersedia.
+- **FR-23:** Launcher Linux: `scripts/install_launcher.py` memasang
+  `~/.local/share/applications/astral-atlas.desktop` (Exec absolut ke venv +
+  `run_desktop.py`, `Terminal=false`) dan ikon Astral Atlas (SVG + PNG
+  16–512 px) ke hicolor, membangun `web/dist` bila belum ada, memvalidasi
+  dengan `desktop-file-validate`, dan menyediakan `--uninstall`.
+- **FR-24:** Bundle Linux onedir (PyInstaller) lewat `scripts/build_bundle.py`:
+  executable tunggal dengan dispatch `--run-tracker`, menyertakan `web/dist`,
+  model CTC, manifes/mask chart, dan helper portal; mengecualikan
+  `assets/maps`, cache chart/tile, dan RapidOCR; resulusi path source vs
+  `_MEIPASS` terpusat di `tracker/paths.py`; smoke test dari `/tmp` (CLI,
+  OCR offline, server headless). Dependensi sistem (grim, WebKitGTK/PyGObject,
+  portal/PipeWire/GStreamer) didokumentasikan dan tidak dibundel.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
@@ -188,7 +200,13 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **Phase 4 (WebSocket + Web Map MVP):** ✅ selesai. Bridge, UI Leaflet `CRS.Simple` dengan live pin, auto-follow, marker layer/filter/collected.
 - **Phase 5 (Mode Koordinat HUD):** ✅ selesai. OCR CTC `X,Y,Z` → affine per chart appsample, 15 chart + 15.547 marker, tile WebP, detektor palet dibuang.
 - **Phase 6 (Aplikasi Desktop & Efisiensi):** ✅ selesai di mesin dev. Jendela native pywebview + API kontrol loopback, backend capture `auto` (default platform; portal opt-in), OpenCV 1 thread, frame-diff skip, early-exit voting CTC.
-- **Phase 7 (Rilis Lintas Platform):** berikutnya. Uji Windows/X11 di mesin asli, paket installer (PyInstaller/AppImage), overlay always-on-top, auto-update aset per patch.
+- **Phase 7 (Rilis Lintas Platform):** sebagian selesai. Launcher Linux + ikon
+  Astral Atlas (`scripts/install_launcher.py`) dan bundle Linux onedir
+  PyInstaller (`scripts/build_bundle.py`, 510 MB) sudah dibuat dan diuji dari
+  `/tmp` (termasuk OCR offline, server headless, jendela WebKitGTK, start
+  backend `mss`). Belum diuji/ditunda: bundle Windows `.exe`, live X11 `mss`,
+  live multi-monitor, overlay always-on-top, alur update aset, hotkey
+  quick-mark, dan ultrawide.
 - **Post-MVP:** quick-mark hotkey, dukungan ultrawide, minimap rotasi.
 
 ---
@@ -198,6 +216,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - Aset diperoleh secara lokal oleh pengguna (stitching sendiri atau asset pack terpisah yang diunduh saat setup).
 - Data marker memakai sumber komunitas open-source (mis. `Arikatsu/WutheringWaves_Data` atau JSON publik) lewat script adapter.
 - **Action item:** cek lisensi setiap sumber data komunitas sebelum dipakai atau didokumentasikan. Marker, ikon, dan metadata di dalamnya bisa saja turunan aset game.
+- Bundle Linux bersifat untuk penggunaan pribadi dan tidak boleh mendistribusikan ulang aset game di dalamnya. Model CTC berasal dari IMAO (GPL-3.0); RapidOCR tidak disertakan di bundle. Periksa lisensi dependensi Python sebelum redistribusi.
 - Dokumentasi repo menyertakan disclaimer: proyek ini tidak berafiliasi dengan Kuro Games.
 
 ---

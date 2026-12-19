@@ -35,8 +35,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tracker.control import DEFAULT_PORT, TrackerControl  # noqa: E402
+from tracker.paths import bundle_root  # noqa: E402
 
-DIST = ROOT / "web" / "dist"
+DIST = bundle_root() / "web" / "dist"
 APP_NAME = "Astral Atlas · WuWa Live"
 APP_TITLE = "Astral Atlas"
 

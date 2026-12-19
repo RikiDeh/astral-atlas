@@ -30,9 +30,9 @@ import numpy as np
 
 from tracker.coordinates import WorldCoordinate
 from tracker.ocr import BandRead
+from tracker.paths import data_path
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODEL = ROOT / "assets" / "models" / "coord_ctc_v1.onnx"
+DEFAULT_MODEL = data_path("assets", "models", "coord_ctc_v1.onnx")
 MODEL_ENV = "WUWA_CTC_MODEL"
 
 # HudLayout.h reference client: the readout hugs the bottom edge and starts at

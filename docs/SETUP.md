@@ -423,6 +423,100 @@ sama, aplikasi tidak butuh Vite maupun browser.
   **Stop tracker**; di aplikasi desktop keduanya memakai API loopback yang sama
   dengan dev server.
 
+### Launcher menu Linux (rofi/menu aplikasi)
+
+```bash
+python scripts/install_launcher.py
+```
+
+Perintah ini:
+
+- membangun `web/dist` lewat `npm run build` bila `web/dist/index.html` belum
+  ada (butuh Node.js/npm; `--no-build` menolak build, `--no-install` melewati
+  `npm install`);
+- menulis `~/.local/share/applications/astral-atlas.desktop` dengan `Exec`
+  absolut ke `.venv/bin/python scripts/run_desktop.py`, `Path` root repo,
+  `Icon=astral-atlas`, dan `Terminal=false`;
+- menyalin SVG + PNG 16–512 px ke
+  `~/.local/share/icons/hicolor/.../apps/astral-atlas.*`;
+- memvalidasi dengan `desktop-file-validate` bila tersedia dan me-refresh cache
+  menu/ikon (`update-desktop-database`, `gtk-update-icon-cache`, best-effort).
+
+Setelah itu cari **Astral Atlas** di rofi/menu aplikasi — tidak perlu terminal.
+Hapus dengan `python scripts/install_launcher.py --uninstall`. Opsi lain:
+`--dry-run` (cetak isi `.desktop` tanpa menulis launcher/ikon), `--python PATH`,
+`--applications-dir DIR`, dan `--icons-dir DIR` (berguna untuk uji terisolasi).
+
+### Bundle Linux onedir (PyInstaller)
+
+Untuk menjalankan tanpa venv/Node di mesin target Linux dengan glibc/arsitektur
+yang kompatibel. Build di mesin ini (Python 3.14.10, PyInstaller 6.22.3):
+
+```bash
+pip install -e ".[dev,desktop,bundle]"
+cd web && npm install && npm run build && cd ..   # segarkan UI
+python scripts/build_bundle.py                    # -> dist/AstralAtlas/
+./dist/AstralAtlas/AstralAtlas
+```
+
+Seluruh folder `dist/AstralAtlas/` harus dipindah/di-copy bersama (executable
+`AstralAtlas` + `_internal/`); `dist/` dan `build/` git-ignored. Entry point
+tunggal `packaging/astral_atlas.py` menjalankan aplikasi desktop, atau tracker
+saat dipanggil dengan `--run-tracker` (dipakai `TrackerControl` di mode frozen).
+
+**Isi dan ukuran terukur:**
+
+| Bagian | Ukuran |
+| :--- | :--- |
+| Total bundle | 510.371.197 byte (~487 MiB; `du -sh` 536 MB karena 16.000+ file kecil) |
+| `_internal/web/dist` (UI, tile WebP, ikon, marker) | 88,6 MiB byte / 137 MB blok disk |
+| `_internal/assets` (model CTC 1,1 MB + manifes/mask chart ~124 KB) | 1,0 MiB |
+| OpenCV (`cv2` + `opencv_python.libs`, termasuk Qt/FFmpeg) | ~286 MB |
+| ONNX Runtime | 35 MB |
+| NumPy (`numpy` + `numpy.libs`) | ~37 MB |
+| Lain-lain (Python, websockets, pywebview JS, mss, PyYAML, helper portal) | sisanya |
+
+Tidak disertakan: `assets/maps` (422 MB), `assets/appsample_cache/charts`
+(256 MB), `assets/appsample_cache/tiles`, `assets/kuro_cache`, RapidOCR.
+Konsekuensinya `--reader rapid` tidak tersedia di bundle; default memakai model
+CTC yang dibundel.
+
+**Prasyarat runtime yang tidak dibundel:**
+
+- Wayland wlroots/Hyprland: `grim` (+ `hyprctl` untuk visibility gate/monitor) —
+  backend default.
+- Jendela native: WebKitGTK 4.1 + PyGObject (`gi`) untuk Python **3.14** sistem
+  (Arch/CachyOS: `webkit2gtk-4.1`, `python-gobject`; Debian/Ubuntu:
+  `gir1.2-webkit2-4.1`, `python3-gi`).
+- Opsional `--backend portal`: xdg-desktop-portal + implementasi compositor,
+  PipeWire, GStreamer `pipewiresrc`, dan system Python dengan `dbus`/PyGObject.
+- X11: `mss` sudah ikut dibundel, tetapi live capture X11 belum diuji di mesin
+  asli.
+
+**Smoke test otomatis** (`scripts/build_bundle.py`, dapat dilewati dengan
+`--skip-smoke`):
+
+1. `--help` dan `--run-tracker --help`;
+2. menyalin bundle ke `/tmp`, lalu tracker `--image sample_screen.png --once
+   --no-server` dari cwd sementara -> `LOCKED region=mengzhou` tanpa membaca
+   aset repo;
+3. server `--headless --port acak`: `/`, `/regions.json` (15 region),
+   `/markers/main.json`, tile WebP, ikon PNG, dan `/app-config.json`.
+
+Diuji manual di mesin dev: jendela WebKitGTK `AstralAtlas` terbuka dari salinan
+`/tmp` dengan `XDG_DATA_HOME` terisolasi, dan `--run-tracker --backend mss`
+berhasil start. Jendela GUI tidak masuk smoke otomatis karena butuh sesi grafis.
+
+**Batasan:**
+
+- Bundle bersifat platform-specific (glibc/arsitektur build); belum ada
+  cross-build Windows `.exe` atau bundle Windows (status Windows tetap
+  eksperimental/belum diuji live).
+- Tracker anak dijalankan dengan `cwd` = home, jadi `config.json` tidak dibaca
+  dari repo; letakkan `~/config.json` bila membutuhkan override config.
+- Uninstall bundle cukup hapus foldernya. Data `localStorage` jendela ada di
+  `~/.local/share/astral-atlas` dan dapat dihapus terpisah.
+
 ### Kontrol tracker dari UI
 
 Baik aplikasi desktop maupun dev server (`npm run dev`) membuka API kontrol
@@ -620,6 +714,9 @@ beberapa KB per sesi).
 | `WebKitGTK/PyGObject tidak ditemukan` | Linux: `sudo pacman -S webkit2gtk-4.1 python-gobject` (Debian/Ubuntu: `gir1.2-webkit2-4.1 python3-gi`) |
 | UI belum dibangun | `cd web && npm install && npm run build`, lalu ulangi `python scripts/run_desktop.py` |
 | Ingin pakai browser saja | `python scripts/run_desktop.py --headless` lalu buka URL yang dicetak |
+| Menu/rofi tidak menemukan Astral Atlas | Jalankan `python scripts/install_launcher.py`, pastikan `~/.local/share/applications/astral-atlas.desktop` lolos `desktop-file-validate`, lalu refresh menu desktop |
+| Bundle gagal membuka jendela (`WebKitGTK/PyGObject tidak ditemukan`) | Pasang `webkit2gtk-4.1` + `python-gobject` untuk Python 3.14 sistem; atau jalankan `AstralAtlas --headless` dan buka URL-nya |
+| `--reader rapid` gagal di bundle | RapidOCR sengaja tidak dibundel; gunakan default CTC (model sudah ada di `_internal/assets/models/`) |
 | Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |
 | Game di monitor kedua, tracker `SEARCHING` | Sudah ditangani: visibility gate membaca monitor tempat game tampil dan `grim` diarahkan ke sana, termasuk saat resolusinya beda (box OCR ikut disesuaikan). Di compositor tanpa `hyprctl`, berikan `--output NAMA_MONITOR`. |
 | Tracker selalu `PAUSED` padahal game tampil | Class window game tidak cocok dengan daftar default. Cek `hyprctl clients -j` lalu jalankan dengan `--game-class TOKEN` (atau env `WUWA_GAME_CLASSES`). |
@@ -673,8 +770,9 @@ Catatan multi-monitor: kalibrasi menganggap ROI relatif terhadap monitor yang di
 
 ## 11. Langkah Berikutnya
 
-- **Uji lintas platform:** jalankan `run_desktop.py` di Windows (WebView2 + `bettercam`/`mss`) dan X11 (`mss`); catat lock rate dan false-lock.
-- **Paket installer:** PyInstaller/Nuitka untuk Windows `.exe` dan AppImage/Flatpak untuk Linux, termasuk `web/dist` di dalam bundle.
+- **Uji lintas platform:** jalankan `run_desktop.py` di Windows (WebView2 + `bettercam`/`mss`) dan X11 (`mss`) di mesin asli; catat lock rate dan false-lock. Uji live multi-monitor (termasuk beda resolusi) masih ditunda.
+- **Bundle Windows:** siapkan build PyInstaller/WebView2 untuk Windows bila ada mesin uji; bundle Linux onedir sudah tersedia lewat `scripts/build_bundle.py`.
 - **Overlay always-on-top** di atas jendela game (opsional), dengan mode click-through.
-- **Adapter data marker komunitas** dan dukungan multi-bahasa.
+- **Alur update aset** saat patch game mengubah peta/HUD, adapter data marker komunitas, dan dukungan multi-bahasa.
+- **Quick-mark hotkey & dukungan ultrawide** (opsional).
 - Profil CPU/RAM di 1080p dan 1440p saat bermain aktif; tuning `--fps` per kelas perangkat.
