@@ -4,6 +4,7 @@ Interactive map untuk **Wuthering Waves** dengan **live character position track
 Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, tanpa input automation) dan berjalan native di **Linux (X11 & Wayland)** serta **Windows**.
 
 ## Dokumentasi
+- [Instalasi Linux untuk pengguna (arsip rilis)](docs/INSTALL.md)
 - [Product Requirements Document (PRD)](docs/PRD.md)
 - [Setup, Kalibrasi & Troubleshooting](docs/SETUP.md)
 - [Aset, Update & Lisensi](docs/ASSETS.md)
@@ -21,6 +22,20 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
   - **Ultrawide:** HUD di layar 21:9/32:9 terbaca baik saat game full-width maupun pillarbox 16:9/16:10/4:3 (band HUD melebar dan reader memindai offset pillarbox).
   - **Hotkey quick-mark:** tombol `Q` menandai/membatalkan marker terdekat dari posisi live (radius mengikuti lebar chart) dengan toast singkat.
   - **Alur update aset + lisensi:** `scripts/update_appsample_assets.py` menyegarkan metadata appsample dari sumber publik dan bisa menjalankan seluruh pipeline; rincian sumber/lisensi ada di `docs/ASSETS.md`.
+  - **Distribusi Linux (siap dipakai orang lain):** `scripts/build_release.py`
+    membangun bundle portabel di Debian 12 (glibc 2.36, CPython 3.11) lalu
+    mengemasnya menjadi `astral-atlas-0.7.0-linux-x86_64.tar.gz` (+ `.sha256`,
+    ~199 MB) berisi `AstralAtlas/`, `install.sh`, ikon, README, dan `VERSION`.
+    `packaging/install.sh` memasang tanpa root ke `~/.local/opt/astral-atlas`,
+    wrapper `~/.local/bin/astral-atlas`, `.desktop`, dan ikon hicolor; upgrade
+    mempertahankan data di `~/.local/share/astral-atlas`, `--uninstall`/`--purge`
+    tersedia. `AstralAtlas --doctor` memeriksa sesi, capture, jendela, browser
+    cadangan, dan aset dengan hint paket per distro. `--browser` menjadi fallback
+    eksplisit, dan bila `gi` tidak cocok dengan Python bundle, jendela native
+    dibuka lewat `tracker/window_helper.py` dengan `python3` sistem. Bug
+    `LD_LIBRARY_PATH` bundle yang bocor ke `hyprctl`/`grim`/`xdg-open`/system
+    Python sudah diperbaiki (`tracker/paths.py:system_env`). Panduan pengguna:
+    `docs/INSTALL.md`.
   - **Windows:** backend `bettercam`/`mss` sudah punya unit test (normalisasi BGRA, kotak region inklusif), tetapi live test Windows tetap ditunda karena tidak ada mesin Windows.
 
 **Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
@@ -54,7 +69,21 @@ membuka jendela native: WebKitGTK di Linux, WebView2 di Windows, WKWebView di
 macOS. Tombol **Start tracker** di panel *Capture process* langsung menyalakan
 tracker; tidak perlu terminal kedua.
 
-### Launcher Linux & bundle onedir
+### Linux untuk pengguna (arsip rilis, tanpa repo/venv)
+
+```bash
+sha256sum -c astral-atlas-0.7.0-linux-x86_64.tar.gz.sha256
+tar -xzf astral-atlas-0.7.0-linux-x86_64.tar.gz
+cd astral-atlas-0.7.0-linux-x86_64
+./install.sh                     # ke ~/.local/opt/astral-atlas + menu aplikasi
+astral-atlas --doctor            # cek dependensi sistem & aset
+astral-atlas                     # buka jendela native
+```
+
+Panduan lengkap (paket per distro, fallback browser, uninstall, troubleshooting):
+[`docs/INSTALL.md`](docs/INSTALL.md).
+
+### Launcher Linux & bundle onedir (dari source)
 
 ```bash
 # Launcher menu aplikasi/rofi (membangun web/dist bila belum ada)
@@ -64,26 +93,34 @@ python scripts/install_launcher.py --uninstall
 # Bundle onedir (butuh ekstra bundle: PyInstaller)
 pip install -e ".[dev,desktop,bundle]"
 python scripts/build_bundle.py             # -> dist/AstralAtlas/ (git-ignored)
-./dist/AstralAtlas/AstralAtlas
+./dist/AstralAtlas/AstralAtlas --doctor
+
+# Arsip rilis portabel (default: build di container Debian 12 via Podman/Docker)
+python scripts/build_release.py            # -> dist/astral-atlas-<versi>-linux-<arch>.tar.gz
+python scripts/build_release.py --no-build-bundle   # pakai dist/AstralAtlas yang ada
 ```
 
 - Launcher memasang `~/.local/share/applications/astral-atlas.desktop` dan ikon
   `astral-atlas` ke `~/.local/share/icons/hicolor/`, lalu aplikasi muncul di
   menu/rofi sebagai **Astral Atlas** tanpa terminal. `--dry-run`, `--no-build`,
   `--python`, `--applications-dir`, dan `--icons-dir` tersedia.
-- Bundle onedir berukuran **510 MB** (`du -sh` 536 MB), terdiri dari UI
-  `web/dist`, model CTC 1 MB, manifest/mask chart, helper portal, dan dependensi
-  Python (OpenCV, ONNX Runtime, NumPy, websockets, pywebview, mss). `assets/maps`,
-  `assets/appsample_cache/charts`, cache tile/kuro, dan RapidOCR tidak ikut.
+- Bundle onedir berukuran **480 MB** (arsip `.tar.gz` ~199 MB), terdiri dari UI
+  `web/dist`, model CTC 1 MB, manifest/mask chart, helper portal, helper jendela
+  WebKitGTK, dan dependensi Python (OpenCV, ONNX Runtime, NumPy, websockets,
+  pywebview, mss). `assets/maps`, `assets/appsample_cache/charts`, cache
+  tile/kuro, dan RapidOCR tidak ikut.
 - Dependensi sistem **tidak** dibungkus: `grim` (Wayland), WebKitGTK 4.1 +
-  PyGObject untuk Python 3.14 sistem, dan untuk `--backend portal`: xdg-desktop-portal,
+  PyGObject (paket distro), dan untuk `--backend portal`: xdg-desktop-portal,
   PipeWire, GStreamer `pipewiresrc`, serta system Python dengan `dbus`/PyGObject.
-  Detail build, smoke test, batasan, dan uninstall ada di `docs/SETUP.md`.
-
+  Detail build, smoke test, batasan, dan uninstall ada di `docs/SETUP.md`; untuk
+  pengguna akhir ada di `docs/INSTALL.md`.
 - Linux butuh WebKitGTK + PyGObject dari distro (`webkit2gtk-4.1`, `python-gobject`);
   skrip menambahkan `site-packages` sistem ke path kalau venv tidak punya `gi`.
-- Kalau jendela native tidak bisa dibuka, UI tetap bisa dipakai lewat browser:
-  `python scripts/run_desktop.py --headless` mencetak URL-nya.
+  Di bundle, bila `gi` tidak cocok dengan Python bundle, jendela native dibuka
+  lewat helper system Python; `--browser` selalu tersedia sebagai fallback.
+- `--doctor` memeriksa sesi grafis, backend capture, jendela native, browser
+  cadangan, dan aset, lalu mencetak hint paket sesuai distro.
+- `--headless` tetap mencetak URL UI tanpa membuka jendela.
 - Untuk pengembangan UI, `cd web && npm run dev` masih jalan seperti biasa
   (plugin Vite menyediakan API kontrol yang sama).
 

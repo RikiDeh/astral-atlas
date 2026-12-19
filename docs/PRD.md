@@ -157,11 +157,12 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   dengan `desktop-file-validate`, dan menyediakan `--uninstall`.
 - **FR-24:** Bundle Linux onedir (PyInstaller) lewat `scripts/build_bundle.py`:
   executable tunggal dengan dispatch `--run-tracker`, menyertakan `web/dist`,
-  model CTC, manifes/mask chart, dan helper portal; mengecualikan
-  `assets/maps`, cache chart/tile, dan RapidOCR; resulusi path source vs
-  `_MEIPASS` terpusat di `tracker/paths.py`; smoke test dari `/tmp` (CLI,
-  OCR offline, server headless). Dependensi sistem (grim, WebKitGTK/PyGObject,
-  portal/PipeWire/GStreamer) didokumentasikan dan tidak dibundel.
+  model CTC, manifes/mask chart, helper portal, dan helper jendela WebKitGTK;
+  mengecualikan `assets/maps`, cache chart/tile, dan RapidOCR; resolusi path
+  source vs `_MEIPASS` terpusat di `tracker/paths.py`; smoke test dari `/tmp`
+  (CLI `--help`/`--version`, OCR offline, server headless). Dependensi sistem
+  (grim, WebKitGTK/PyGObject, portal/PipeWire/GStreamer) didokumentasikan dan
+  tidak dibundel.
 - **FR-25:** Overlay HUD always-on-top opsional (`--overlay`,
   `--overlay-monitor`, `--overlay-click-through`, API `/api/overlay/*`): jendela
   frameless kecil berisi state, X/Y, confidence; di Hyprland otomatis dipindah
@@ -177,6 +178,25 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   metadata appsample dari sumber publik (marker bundle + mirror, markerNames,
   bundle JS situs untuk config peta, nama region, kategori marker) dan bisa
   menjalankan seluruh pipeline; tabel lisensi di `docs/ASSETS.md`.
+- **FR-29:** Distribusi Linux mandiri: `scripts/build_release.py` membangun
+  bundle portabel di Debian 12 (glibc 2.36, CPython 3.11) lewat
+  `packaging/Containerfile.bundle` (Podman/Docker), lalu mengemas
+  `astral-atlas-<versi>-linux-<arch>.tar.gz` + `.sha256` berisi `AstralAtlas/`,
+  `install.sh`, ikon hicolor, README, dan `VERSION`. `packaging/install.sh`
+  memasang tanpa root ke `~/.local/opt/astral-atlas`, wrapper
+  `~/.local/bin/astral-atlas`, `.desktop` (`StartupWMClass=AstralAtlas`), dan
+  ikon; mendukung `--prefix/--bin-dir/--applications-dir/--icons-dir`,
+  `--dry-run`, `--no-desktop`, `--no-bin`, `--uninstall`, dan `--purge`;
+  menolak menimpa prefix asing dan mempertahankan data pengguna di
+  `~/.local/share/astral-atlas` saat upgrade/uninstall.
+- **FR-30:** Diagnosa & fallback jendela: `--doctor` (`tracker/doctor.py`)
+  melaporkan sesi grafis, backend capture, jendela native (pywebview atau helper
+  WebKitGTK system Python), browser cadangan, dan aset, dengan hint paket per
+  distro (Arch/Debian/Fedora/openSUSE); `--browser` membuka UI di browser sistem
+  (xdg-open dengan env bersih); `--version` di desktop dan tracker;
+  `tracker/window_helper.py` membuka jendela WebKitGTK lewat `python3` distro
+  bila `gi` tidak cocok dengan Python bundle. Semua spawn proses sistem
+  memakai `tracker.paths.system_env()` agar `LD_LIBRARY_PATH` bundle tidak bocor.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
@@ -217,13 +237,20 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 - **Phase 6 (Aplikasi Desktop & Efisiensi):** ✅ selesai di mesin dev. Jendela native pywebview + API kontrol loopback, backend capture `auto` (default platform; portal opt-in), OpenCV 1 thread, frame-diff skip, early-exit voting CTC.
 - **Phase 7 (Rilis Lintas Platform):** selesai di Linux, Windows live test
   ditunda. Launcher Linux + ikon (`scripts/install_launcher.py`), bundle Linux
-  onedir PyInstaller (`scripts/build_bundle.py`, 510 MB), `mss` X11 diuji live
+  onedir PyInstaller (`scripts/build_bundle.py`, 480 MB), `mss` X11 diuji live
   (Xwayland rootful), multi-monitor diuji live dengan output virtual Hyprland,
   overlay always-on-top + click-through (`--overlay`, `tracker/overlay.py`),
   dukungan ultrawide/pillarbox (`pillarbox_offsets`, band HUD melebar), hotkey
   quick-mark (`Q`), dan alur update aset (`scripts/update_appsample_assets.py`,
   `docs/ASSETS.md`). Unit test `bettercam`/`mss` Windows ada; live Windows,
   bundle `.exe`, dan uji dua monitor fisik belum dilakukan.
+- **Phase 8 (Distribusi Linux):** selesai — versi `0.7.0`. Arsip rilis
+  portabel `astral-atlas-0.7.0-linux-x86_64.tar.gz` (~199 MB, build Debian 12,
+  glibc ≥ 2.36) + `.sha256`, installer `packaging/install.sh` (pasang/upgrade/
+  uninstall/purge, tanpa root, data pengguna dipertahankan), `--doctor`,
+  `--browser`, helper WebKitGTK system Python, `--version`, dan perbaikan
+  isolasi `LD_LIBRARY_PATH` untuk proses sistem. Panduan pengguna Linux:
+  `docs/INSTALL.md`; panduan build/rilis: `docs/SETUP.md`.
 - **Post-MVP:** minimap rotasi (non-Locked North).
 
 ---

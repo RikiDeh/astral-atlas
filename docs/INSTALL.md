@@ -1,0 +1,169 @@
+# Instalasi Linux (arsip rilis)
+
+Panduan ini untuk pengguna Linux yang ingin memakai Astral Atlas **tanpa
+checkout repo, tanpa venv, dan tanpa Node.js**. Semua yang dibutuhkan aplikasi
+sudah ada di dalam arsip rilis; dependensi sistem (WebKitGTK, `grim`, dll.)
+dipasang lewat package manager distro.
+
+> Ringkas: ekstrak arsip → `./install.sh` → `astral-atlas --doctor` → buka
+> **Astral Atlas** dari menu aplikasi.
+
+## 1. Prasyarat
+
+| Kebutuhan | Wajib? | Arch / CachyOS | Debian / Ubuntu | Fedora | openSUSE |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| glibc ≥ 2.36 (Debian 12+, Ubuntu 22.04+, Fedora 36+) | ya | — | — | — | — |
+| Jendela native (WebKitGTK 4.1 + PyGObject) | disarankan | `webkit2gtk-4.1 python-gobject` | `gir1.2-webkit2-4.1 python3-gi` | `webkit2gtk4.1 python3-gobject` | `webkit2gtk4.1 python3-gobject-Gtk` |
+| Capture Wayland wlroots/Hyprland (`grim`) | ya untuk Wayland | `grim` | `grim` | `grim` | `grim` |
+| `hyprctl` (hanya Hyprland, untuk gate + pilih monitor) | opsional | `hyprland` | `hyprland` | `hyprland` | — |
+| Capture portal (opsional, `--backend portal`) | opsional | `xdg-desktop-portal-hyprland pipewire gst-plugin-pipewire gst-plugins-base python-dbus python-gobject` | `xdg-desktop-portal pipewire gstreamer1.0-pipewire python3-dbus python3-gi` | `xdg-desktop-portal pipewire pipewire-gstreamer python3-dbus python3-gobject` | `xdg-desktop-portal pipewire gstreamer-plugins-pipewire python3-dbus-python python3-gobject` |
+| `xdg-open` / `notify-send` | opsional | `xdg-utils libnotify` | `xdg-utils libnotify-bin` | `xdg-utils libnotify` | `xdg-utils libnotify-tools` |
+
+Perintah cepat:
+
+```bash
+# Arch / CachyOS / Manjaro
+sudo pacman -S --needed webkit2gtk-4.1 python-gobject grim xdg-utils libnotify
+
+# Debian / Ubuntu / Mint
+sudo apt install gir1.2-webkit2-4.1 python3-gi grim xdg-utils libnotify-bin
+
+# Fedora
+sudo dnf install webkit2gtk4.1 python3-gobject grim xdg-utils libnotify
+
+# openSUSE
+sudo zypper install webkit2gtk4.1 python3-gobject-Gtk grim xdg-utils libnotify-tools
+```
+
+`astral-atlas --doctor` akan memberi perintah yang sesuai dengan distro Anda
+bila ada yang kurang.
+
+## 2. Unduh, verifikasi, ekstrak
+
+```bash
+sha256sum -c astral-atlas-0.7.0-linux-x86_64.tar.gz.sha256
+tar -xzf astral-atlas-0.7.0-linux-x86_64.tar.gz
+cd astral-atlas-0.7.0-linux-x86_64
+```
+
+Isi arsip:
+
+```
+AstralAtlas/            bundle onedir (executable + _internal/)
+icons/                  ikon hicolor 16–512 px + SVG
+install.sh              installer/uninstaller untuk user biasa
+README.txt              ringkasan cepat
+VERSION                 versi rilis
+```
+
+## 3. Pasang
+
+```bash
+./install.sh
+```
+
+Tanpa root. Installer akan:
+
+- menyalin bundle ke `~/.local/opt/astral-atlas/` (tidak menimpa data pengguna);
+- membuat perintah `~/.local/bin/astral-atlas`;
+- memasang `~/.local/share/applications/astral-atlas.desktop` dan ikon
+  `astral-atlas` ke `~/.local/share/icons/hicolor/` (divalidasi dengan
+  `desktop-file-validate` bila ada);
+- me-refresh cache menu/ikon (best-effort).
+
+Opsi lain (lihat `./install.sh --help`):
+
+| Opsi | Fungsi |
+| :--- | :--- |
+| `--prefix DIR` | folder aplikasi (default `~/.local/opt/astral-atlas`) |
+| `--bin-dir DIR` | folder wrapper `astral-atlas` (default `~/.local/bin`) |
+| `--applications-dir DIR` | folder `.desktop` (default `~/.local/share/applications`) |
+| `--icons-dir DIR` | root tema ikon hicolor (default `~/.local/share/icons`) |
+| `--no-desktop` | jangan pasang launcher/ikon |
+| `--no-bin` | jangan pasang wrapper PATH |
+| `--dry-run` | tampilkan rencana tanpa menulis apa pun |
+| `--uninstall` | hapus aplikasi, wrapper, launcher, dan ikon |
+| `--purge` | dengan `--uninstall`: hapus juga data pengguna |
+
+Pastikan `~/.local/bin` ada di `PATH` agar `astral-atlas` bisa dipanggil dari
+terminal. Launcher menu tetap bekerja tanpa itu.
+
+## 4. Periksa & jalankan
+
+```bash
+astral-atlas --doctor      # sesi, capture, jendela, browser cadangan, aset
+astral-atlas --version
+astral-atlas               # buka jendela native
+```
+
+Kemudian buka game, tekan **Start tracker** di panel *Capture process*, dan
+pindahkan karakter — peta tidak akan berpindah sampai Anda menekan
+**Follow player**, **Find player**, atau **Center me**.
+
+### Fallback jendela
+
+Urutan yang dicoba saat `astral-atlas` dijalankan:
+
+1. **pywebview bawaan bundle** (jendela WebKitGTK, termasuk opsi `--overlay`).
+2. **Helper WebKitGTK sistem** (`tracker/window_helper.py`) dijalankan dengan
+   `python3` distro bila `gi` tidak cocok dengan Python di dalam bundle. Jendela
+   tetap native; overlay tidak tersedia di mode ini.
+3. **`--browser`** — buka UI di browser sistem (xdg-open). Tidak butuh WebKitGTK
+   atau PyGObject sama sekali.
+
+```bash
+astral-atlas --browser        # paksa mode browser
+astral-atlas --headless       # cetak URL UI dan layani tanpa jendela
+```
+
+Jika Anda ingin memilih interpreter lain untuk helper, set
+`WUWA_WINDOW_PYTHON=/path/ke/python3`.
+
+## 5. Data pengguna & upgrade
+
+- Data pengguna (tanda *found*, peta aktif, cookie/localStorage) ada di
+  `~/.local/share/astral-atlas/` dan **dipertahankan** saat upgrade maupun
+  uninstall biasa.
+- Upgrade: ekstrak arsip versi baru lalu jalankan `./install.sh` lagi.
+- Uninstall: `~/.local/opt/astral-atlas/install.sh --uninstall`
+  (tambahkan `--purge` untuk menghapus data pengguna juga).
+
+## 6. Compositor & capture
+
+| Sesi | Backend `auto` | Catatan |
+| :--- | :--- | :--- |
+| Hyprland / Sway (Wayland wlroots) | `grim` | Diuji penuh. `hyprctl` dipakai untuk gate "game terlihat" dan memilih monitor. |
+| Wayland GNOME / KDE | `portal` | Opt-in `--backend portal`; pilih window game di dialog share pertama kali. |
+| X11 | `mss` | `mss` sudah dibundel; butuh sesi X11 nyata (Xwayland rootful OK). |
+
+- `--output NAMA_MONITOR` memilih monitor `grim` (berguna bila `hyprctl` tidak ada).
+- `--game-class token1,token2` atau env `WUWA_GAME_CLASSES` mengganti token class
+  window game untuk visibility gate (default `steam_app_,wuthering,client-win64`).
+- `--backend grim|portal|mss` memaksa backend tertentu.
+
+Capture hanya screen capture pasif + OCR. Tidak ada pembacaan memori proses
+game, injeksi DLL, input automation, atau hook.
+
+## 7. Troubleshooting
+
+| Gejala | Solusi |
+| :--- | :--- |
+| `WebKitGTK/PyGObject tidak ditemukan` | Pasang paket WebKitGTK + PyGObject (tabel di atas), lalu jalankan `astral-atlas --doctor`. Sementara itu pakai `astral-atlas --browser`. |
+| Jendela tidak muncul saat dibuka dari menu | Jalankan `astral-atlas` dari terminal untuk melihat pesan; atau `astral-atlas --doctor`. Bila `notify-send` terpasang, kegagalan juga muncul sebagai notifikasi. |
+| `--overlay` tidak muncul di mode helper | Overlay butuh pywebview bawaan bundle. Pasang WebKitGTK/PyGObject yang cocok dengan Python sistem, atau pakai jendela utama tanpa overlay. |
+| Tracker `PAUSED` saat game di workspace lain | Itu perilaku yang diinginkan: capture Wayland hanya melihat layar yang tampil. Gate `hyprctl` menghentikan capture agar hemat CPU. |
+| `--backend portal` gagal | Pasang xdg-desktop-portal + backend compositor, PipeWire, GStreamer `pipewiresrc`, dan system `python3` dengan `dbus` + PyGObject. |
+| `glibc` terlalu lama (`GLIBC_2.36 not found`) | Bundle dibangun di Debian 12 untuk glibc ≥ 2.36. Perbarui distro atau minta build untuk distro Anda. |
+| `xdg-open`/browser tidak terbuka | Pastikan `xdg-utils` terpasang; `--headless` mencetak URL untuk dibuka manual. |
+| Port UI bentrok | Aplikasi otomatis memilih port bebas berikutnya; origin tetap `127.0.0.1` dan hanya loopback. |
+
+## 8. Catatan rilis & lisensi
+
+- Bundle Linux berisi aset marker/tile pihak ketiga (Kuro Games) dan model CTC
+  (GPL-3.0, dari IMAO) — ditujukan untuk penggunaan pribadi. Rincian sumber dan
+  lisensi ada di [`docs/ASSETS.md`](ASSETS.md). RapidOCR tidak disertakan.
+- Bundle dibangun di Debian 12 (glibc 2.36, CPython 3.11) sehingga portabel ke
+  distro dengan glibc ≥ 2.36; arsitektur mengikuti build (x86_64).
+- Build rilis sendiri: `python scripts/build_release.py` (default: build bundle
+  di container Debian 12 via Podman/Docker, lalu buat `.tar.gz` + `.sha256`).
+  Lihat [`docs/SETUP.md`](SETUP.md).
