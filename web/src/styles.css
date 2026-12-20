@@ -2966,8 +2966,38 @@ body:has(.overlay-map) {
 
 .overlay-map__viewport {
   position: absolute;
-  inset: 0;
+  inset: 6px;
   background: #000;
+}
+
+/* Thin frame around the mini-map: the window's move handle. */
+.overlay-map__frame {
+  position: absolute;
+  inset: 0;
+  z-index: 600;
+  cursor: move;
+  border: 1px solid rgba(201, 164, 92, 0.45);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(4, 16, 19, 0.6);
+}
+
+.overlay-map__frame:hover {
+  border-color: rgba(201, 164, 92, 0.85);
+}
+
+/* Bottom-right grip: resize the window. */
+.overlay-map__resize {
+  position: absolute;
+  z-index: 700;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 46%, rgba(201, 164, 92, 0.75) 46%, rgba(201, 164, 92, 0.75) 54%, transparent 54%),
+    linear-gradient(135deg, transparent 70%, rgba(201, 164, 92, 0.55) 70%, rgba(201, 164, 92, 0.55) 78%, transparent 78%);
+  border-bottom-right-radius: 6px;
 }
 
 .overlay-map__viewport .leaflet-container {

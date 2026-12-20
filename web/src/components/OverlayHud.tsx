@@ -16,6 +16,8 @@ import {
   playerTargetChart,
 } from "../lib/mapMatch";
 import { getMarkerSprites } from "../lib/markerSprites";
+import { markerIconSize } from "../lib/markerSize";
+import { useWindowDrag } from "../hooks/useWindowDrag";
 import {
   boundsKey,
   followZoom,
@@ -435,9 +437,10 @@ export function OverlayHud() {
       });
       const sprites = getMarkerSprites(marker, () => spriteMarker.redraw());
       const isCollected = collectedNow.has(marker.id);
+      const size = markerIconSize(map.getZoom(), map.getMaxZoom());
       spriteMarker.setSprite(
         isCollected ? sprites.collected : sprites.normal,
-        isCollected ? 16 : 24,
+        isCollected ? Math.round(size * 0.66) : size,
       );
       spriteMarker.addTo(layer);
       spritesRef.current.set(marker.id, spriteMarker);
@@ -461,8 +464,25 @@ export function OverlayHud() {
     [activeMarkers],
   );
 
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const resizeRef = useRef<HTMLSpanElement | null>(null);
+  const frameDrag = useWindowDrag("move", frameRef);
+  const cornerDrag = useWindowDrag("resize", resizeRef);
+
   return (
     <div className={`overlay-map overlay-map--${modifier}`}>
+      <div
+        ref={frameRef}
+        className="overlay-map__frame"
+        title="Drag to move the mini-map"
+        {...frameDrag}
+      />
+      <span
+        ref={resizeRef}
+        className="overlay-map__resize"
+        title="Drag to resize the mini-map"
+        {...cornerDrag}
+      />
       <div className="overlay-map__viewport" ref={containerRef} />
       <div className="overlay-map__head">
         <span className="overlay-map__dot" aria-hidden="true" />

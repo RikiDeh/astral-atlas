@@ -544,6 +544,27 @@ class HelperOverlayWindow:
         self.x, self.y = int(x), int(y)
         self.channel.request({"cmd": "overlay-move", "x": self.x, "y": self.y})
 
+    def nudge(self, dx: int, dy: int) -> dict[str, Any]:
+        """Move the window by ``dx``/``dy`` (border drag from the UI)."""
+        self.x += int(dx)
+        self.y += int(dy)
+        return self.channel.request({"cmd": "overlay-move", "x": self.x, "y": self.y}) or {}
+
+    def resize(self, width: int, height: int) -> dict[str, Any]:
+        """Resize the window (corner handle from the UI)."""
+        self.width = max(220, int(width))
+        self.height = max(160, int(height))
+        return (
+            self.channel.request(
+                {
+                    "cmd": "overlay-resize",
+                    "width": self.width,
+                    "height": self.height,
+                }
+            )
+            or {}
+        )
+
     def set_pass_through(self, enabled: bool) -> bool:
         response = self.channel.request(
             {"cmd": "overlay-click-through", "enabled": bool(enabled)}
@@ -651,6 +672,9 @@ def run_window_helper(
                 y=int(options.get("y", 0)),
                 click_through=overlay.click_through,
             )
+
+        # The helper page talks to the shell over WebKit's script message
+        # channel ``astral``; window_helper forwards move/resize to GTK.
 
         overlay.attach(
             factory,
@@ -814,6 +838,8 @@ class OverlayController:
                 # frameless window must not drag itself under the cursor.
                 "easy_drag": False,
                 "background_color": "#041013",
+                # Border/corner handles in the page move and resize the window.
+                "js_api": OverlayBridge(self),
             }
             if screen is not None:
                 options["screen"] = screen
@@ -894,6 +920,38 @@ class OverlayController:
                 "applied": applied,
             }
 
+    def border_move(self, dx: int, dy: int) -> dict[str, Any]:
+        """Move the overlay window by ``dx``/``dy`` from the UI border."""
+        with self._lock:
+            window = self._window
+            if window is None:
+                return {"ok": False, "error": "overlay belum aktif"}
+            nudge = getattr(window, "nudge", None)
+            if callable(nudge):
+                nudge(dx, dy)
+            else:
+                x = int(getattr(window, "x", 0) or 0) + int(dx)
+                y = int(getattr(window, "y", 0) or 0) + int(dy)
+                with contextlib.suppress(Exception):
+                    window.move(x, y)
+            return {"ok": True}
+
+    def border_resize(self, width: int, height: int) -> dict[str, Any]:
+        """Resize the overlay window from the UI corner handle."""
+        with self._lock:
+            window = self._window
+            if window is None:
+                return {"ok": False, "error": "overlay belum aktif"}
+            width = max(220, int(width))
+            height = max(160, int(height))
+            resizer = getattr(window, "resize", None)
+            if callable(resizer):
+                resizer(width, height)
+            else:
+                with contextlib.suppress(Exception):
+                    window.resize(width, height)
+            return {"ok": True, "width": width, "height": height}
+
     def status(self) -> dict[str, Any]:
         window = self._window
         running = window is not None
@@ -904,6 +962,25 @@ class OverlayController:
             "monitor": self._placed_monitor,
             "error": self._error,
         }
+
+
+class OverlayBridge:
+    """Small object exposed to the overlay page as ``window.pywebview.api``.
+
+    The mini-map's border calls :meth:`move_overlay` and :meth:`resize_overlay`
+    so the frameless window can be dragged/resized from the UI itself. Works
+    with pywebview (``js_api``) and with the system WebKitGTK helper (the
+    window adapter forwards over the stdin/stdout protocol).
+    """
+
+    def __init__(self, controller: OverlayController) -> None:
+        self._controller = controller
+
+    def move_overlay(self, dx: int, dy: int) -> dict[str, Any]:
+        return self._controller.border_move(int(dx), int(dy))
+
+    def resize_overlay(self, width: int, height: int) -> dict[str, Any]:
+        return self._controller.border_resize(int(width), int(height))
 
 
 def build_parser() -> argparse.ArgumentParser:

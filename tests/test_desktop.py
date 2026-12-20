@@ -690,6 +690,62 @@ def test_overlay_controller_uses_direct_pass_through_for_helper_windows(desktop_
     controller.stop()
 
 
+def test_overlay_border_move_and_resize_use_the_window(desktop_script) -> None:
+    calls = []
+
+    class BorderWindow:
+        def __init__(self):
+            self.events = desktop_script._HelperEvents()
+            self.events.shown.set()
+
+        def nudge(self, dx, dy):
+            calls.append(("nudge", dx, dy))
+            return {"ok": True}
+
+        def resize(self, width, height):
+            calls.append(("resize", width, height))
+            return {"ok": True}
+
+        def destroy(self):
+            pass
+
+    controller = desktop_script.OverlayController(url="http://127.0.0.1:1/")
+    controller.attach(lambda *a, **k: BorderWindow())
+    controller._target_rect = lambda: (None, None)  # type: ignore[method-assign]
+    assert controller.start()["ok"] is True
+    assert controller.border_move(12, -4) == {"ok": True}
+    assert controller.border_resize(520, 300) == {"ok": True, "width": 520, "height": 300}
+    assert calls == [("nudge", 12, -4), ("resize", 520, 300)]
+    # Minimum size is enforced.
+    assert controller.border_resize(10, 10)["width"] == 220
+    assert controller.border_resize(10, 10)["height"] == 160
+    controller.stop()
+
+
+def test_overlay_border_actions_without_a_window_report_failure(desktop_script) -> None:
+    controller = desktop_script.OverlayController(url="http://127.0.0.1:1/")
+    assert controller.border_move(1, 1)["ok"] is False
+    assert controller.border_resize(300, 300)["ok"] is False
+
+
+def test_overlay_bridge_exposes_move_and_resize(desktop_script) -> None:
+    calls = []
+
+    class FakeController:
+        def border_move(self, dx, dy):
+            calls.append(("move", dx, dy))
+            return {"ok": True}
+
+        def border_resize(self, width, height):
+            calls.append(("resize", width, height))
+            return {"ok": True}
+
+    bridge = desktop_script.OverlayBridge(FakeController())
+    assert bridge.move_overlay(3, 4) == {"ok": True}
+    assert bridge.resize_overlay(500, 320) == {"ok": True}
+    assert calls == [("move", 3, 4), ("resize", 500, 320)]
+
+
 def test_helper_channel_handles_ready_and_requests_over_a_real_pipe(desktop_script) -> None:
     script = (
         "import json, sys\n"

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { markerIconSize } from "./markerSize";
 import {
   boundsKey,
   followZoom,
@@ -137,5 +138,21 @@ describe("boundsKey", () => {
 
   it("has a stable value without bounds", () => {
     expect(boundsKey("main", null, 0, 0)).toBe("main:none:0:0");
+  });
+});
+
+describe("markerIconSize", () => {
+  it("shrinks icons as the map zooms out and grows them when zooming in", () => {
+    const native = markerIconSize(6, 6);
+    const halfway = markerIconSize(4, 6);
+    const far = markerIconSize(0, 6);
+    expect(native).toBeGreaterThan(halfway);
+    expect(halfway).toBeGreaterThan(far);
+  });
+
+  it("stays readable and bounded", () => {
+    expect(markerIconSize(-10, 6)).toBeGreaterThanOrEqual(10);
+    expect(markerIconSize(6, 6)).toBeLessThanOrEqual(26);
+    expect(markerIconSize(Number.NaN, 6)).toBe(18);
   });
 });

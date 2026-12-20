@@ -39,6 +39,11 @@ PROTOCOL_PREFIX = "@@astral@@"
 OVERLAY_WIDTH = 360
 OVERLAY_HEIGHT = 400
 OVERLAY_TITLE = "Astral Atlas Overlay"
+#: JS -> Python message channel used by the overlay's border/resize handles.
+MESSAGE_HANDLER = "astral"
+#: Smallest overlay the user can resize to.
+MIN_OVERLAY_WIDTH = 220
+MIN_OVERLAY_HEIGHT = 160
 
 
 def load_webkit() -> tuple[object, object, object, object]:
@@ -116,11 +121,71 @@ class HelperApp:
         self.main_window = None
         self.overlay_window = None
         self.overlay_view = None
+        self.overlay_manager = None
         self.click_through = False
 
+    def _overlay_content_manager(self):
+        """User content manager that receives ``astral`` messages from the UI."""
+        if self.overlay_manager is not None:
+            return self.overlay_manager
+        manager = self.WebKit2.UserContentManager()
+        with contextlib.suppress(Exception):
+            manager.register_script_message_handler(MESSAGE_HANDLER)
+            manager.connect(
+                f"script-message-received::{MESSAGE_HANDLER}",
+                self._on_script_message,
+            )
+        self.overlay_manager = manager
+        return manager
+
+    def _on_script_message(self, _manager, value) -> None:
+        """Handle ``{action: move|resize, ...}`` messages sent by the overlay.
+
+        The overlay page's border is the only draggable area, so the window
+        moves/resizes only when the user grabs that border. Runs on the GTK
+        thread; the message is JSON text.
+        """
+        window = self.overlay_window
+        if window is None:
+            return
+        try:
+            # WebKit delivers a JSCValue; to_string() returns the posted JSON.
+            inner = value.get_js_value() if hasattr(value, "get_js_value") else value
+            raw = inner.to_string() if hasattr(inner, "to_string") else str(inner)
+            payload = json.loads(raw)
+        except (ValueError, AttributeError):
+            return
+        if not isinstance(payload, dict):
+            return
+        action = payload.get("action")
+        try:
+            dx = int(payload.get("dx") or 0)
+            dy = int(payload.get("dy") or 0)
+        except (TypeError, ValueError):
+            return
+        if action == "move":
+            x, y = window.get_position()
+            window.move(x + dx, y + dy)
+        elif action == "resize":
+            width, height = window.get_size()
+            try:
+                min_width = int(payload.get("minWidth") or MIN_OVERLAY_WIDTH)
+                min_height = int(payload.get("minHeight") or MIN_OVERLAY_HEIGHT)
+            except (TypeError, ValueError):
+                min_width, min_height = MIN_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT
+            new_width = max(min_width, width + dx)
+            new_height = max(min_height, height + dy)
+            window.set_size_request(new_width, new_height)
+            window.resize(new_width, new_height)
+            with contextlib.suppress(Exception):
+                self._emit_overlay_size()
+
     # -- windows -----------------------------------------------------------
-    def _webview(self):
-        view = self.WebKit2.WebView.new_with_context(self.context)
+    def _webview(self, manager=None):
+        if manager is not None:
+            view = self.WebKit2.WebView.new_with_user_content_manager(manager)
+        else:
+            view = self.WebKit2.WebView.new_with_context(self.context)
         # pywebview paints the WebView with the window's background colour so
         # there is no white flash before the page loads; match it here too.
         with contextlib.suppress(Exception):
@@ -161,17 +226,19 @@ class HelperApp:
         height = int(payload.get("height") or OVERLAY_HEIGHT)
         x = int(payload.get("x") or 0)
         y = int(payload.get("y") or 0)
-        view = self._webview()
+        view = self._webview(self._overlay_content_manager())
         window = self.Gtk.Window(title=str(payload.get("title") or OVERLAY_TITLE))
         window.set_decorated(False)
-        window.set_resizable(False)
+        window.set_resizable(True)
         window.set_keep_above(True)
         window.set_skip_taskbar_hint(True)
         window.set_skip_pager_hint(True)
         window.set_accept_focus(False)
         window.set_focus_on_map(False)
         window.set_default_size(width, height)
-        window.set_size_request(width, height)
+        # Minimum only: a size_request equal to the initial size would stop
+        # the UI's resize handle from shrinking the overlay.
+        window.set_size_request(MIN_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT)
         window.add(view)
         view.connect("button-press-event", self._begin_drag)
         window.connect("delete-event", self._on_overlay_delete)
@@ -209,6 +276,29 @@ class HelperApp:
             window.move(int(payload.get("x") or 0), int(payload.get("y") or 0))
         return {"ok": True, "running": True}
 
+    def resize_overlay(self, payload: dict) -> dict:
+        window = self.overlay_window
+        if window is None:
+            return {"ok": False, "running": False}
+        try:
+            width = max(MIN_OVERLAY_WIDTH, int(payload.get("width") or 0))
+            height = max(MIN_OVERLAY_HEIGHT, int(payload.get("height") or 0))
+        except (TypeError, ValueError):
+            return {"ok": False, "running": True, "error": "ukuran tidak valid"}
+        with contextlib.suppress(Exception):
+            # On Wayland Gtk.Window.resize() is a no-op for an already shown
+            # window; the size request is what actually drives the allocation.
+            window.set_size_request(width, height)
+            window.resize(width, height)
+        return {"ok": True, "running": True, "width": width, "height": height}
+
+    def _emit_overlay_size(self) -> None:
+        window = self.overlay_window
+        if window is None:
+            return
+        width, height = window.get_size()
+        emit({"event": "overlay-size", "width": width, "height": height})
+
     def apply_click_through(self, enabled: bool) -> bool:
         self.click_through = bool(enabled)
         window = self.overlay_window
@@ -225,9 +315,14 @@ class HelperApp:
 
     # -- events ------------------------------------------------------------
     def _begin_drag(self, _widget, event) -> bool:
-        """Let the user drag the frameless overlay from anywhere on the HUD."""
+        """Move the overlay by dragging when click-through is on.
+
+        With click-through the map cannot be panned (input goes to the game),
+        so dragging the window is the useful behaviour. Without it the map owns
+        the pointer and only the UI border moves the window.
+        """
         window = self.overlay_window
-        if window is None:
+        if window is None or not self.click_through:
             return False
         with contextlib.suppress(Exception):
             window.begin_move_drag(
@@ -264,6 +359,8 @@ class HelperApp:
             result = self.stop_overlay()
         elif command == "overlay-move":
             result = self.move_overlay(payload)
+        elif command == "overlay-resize":
+            result = self.resize_overlay(payload)
         elif command == "overlay-click-through":
             enabled = bool(payload.get("enabled"))
             applied = self.apply_click_through(enabled)
