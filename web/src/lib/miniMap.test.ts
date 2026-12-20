@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  boundsKey,
   followZoom,
   isUserZoomEvent,
+  markersInBounds,
   nearbyKey,
   nearbyMarkers,
   priorityOf,
@@ -91,5 +93,49 @@ describe("isUserZoomEvent", () => {
   it("detects wheel/pinch events but not programmatic zooms", () => {
     expect(isUserZoomEvent({ srcEvent: new Event("wheel") } as never)).toBe(true);
     expect(isUserZoomEvent({} as never)).toBe(false);
+  });
+});
+
+describe("markersInBounds", () => {
+  const bounds = { minX: 0, minY: 0, maxX: 1000, maxY: 1000 };
+
+  it("keeps only markers inside the viewport plus margin", () => {
+    const markers = [
+      marker("inside", "Chest", 500, 500),
+      marker("edge", "Chest", 1100, 500),
+      marker("far", "Chest", 5000, 5000),
+    ];
+    const result = markersInBounds(markers, bounds, 0.25);
+    expect(result.map((item) => item.id)).toEqual(["inside", "edge"]);
+  });
+
+  it("caps by priority like the nearby list", () => {
+    const markers = [
+      marker("monster", "Monster", 10, 10),
+      marker("waypoint", "Waypoint", 20, 20),
+      marker("chest", "Chest", 30, 30),
+    ];
+    expect(markersInBounds(markers, bounds, 0, 2).map((m) => m.id)).toEqual([
+      "waypoint",
+      "chest",
+    ]);
+  });
+
+  it("returns nothing for an empty marker list", () => {
+    expect(markersInBounds([], bounds)).toEqual([]);
+  });
+});
+
+describe("boundsKey", () => {
+  it("changes when the viewport moves to another rounded bucket", () => {
+    const base = boundsKey("main", { minX: 0, minY: 0, maxX: 64, maxY: 64 }, 3, 1);
+    expect(boundsKey("main", { minX: 0, minY: 0, maxX: 64, maxY: 64 }, 3, 1)).toBe(base);
+    expect(
+      boundsKey("main", { minX: 500, minY: 0, maxX: 564, maxY: 64 }, 3, 1),
+    ).not.toBe(base);
+  });
+
+  it("has a stable value without bounds", () => {
+    expect(boundsKey("main", null, 0, 0)).toBe("main:none:0:0");
   });
 });

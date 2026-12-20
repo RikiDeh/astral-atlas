@@ -147,7 +147,17 @@ export function getMarkerSprites(
   }
   if (!marker.icon) return fallback;
 
-  const icon = loadIcon(`/${marker.icon}`, onLoad);
+  // The appsample CDN serves one icon per marker type; older catalogs stored
+  // a "<type>-pin" name, so fall back to the bare type when that file 404s.
+  const candidates = [`/${marker.icon}`];
+  if (marker.type && marker.icon !== `icons/${marker.type}.png`) {
+    candidates.push(`/icons/${marker.type}.png`);
+  }
+  let icon: HTMLImageElement | null = null;
+  for (const source of candidates) {
+    icon = loadIcon(source, onLoad);
+    if (icon !== null) break;
+  }
   if (icon === null) return fallback;
   return {
     normal: icon,

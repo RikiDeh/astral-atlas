@@ -810,7 +810,9 @@ class OverlayController:
                 "on_top": True,
                 "focus": False,
                 "resizable": False,
-                "easy_drag": True,
+                # The mini-map owns pointer drags (pan the map), so the
+                # frameless window must not drag itself under the cursor.
+                "easy_drag": False,
                 "background_color": "#041013",
             }
             if screen is not None:

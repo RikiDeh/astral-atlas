@@ -75,6 +75,64 @@ export function nearbyKey(
   return `${region}:${Math.round(centre.x / radius)}:${Math.round(centre.y / radius)}:${count}:${collected}`;
 }
 
+/** Chart-pixel box currently on screen (Leaflet latlng -> chart pixels). */
+export interface ChartBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * Markers inside the viewport plus a margin, like the in-game minimap: only
+ * what is around the player is drawn, so the cost scales with the screen and
+ * not with the whole chart. Priority order and the cap come from
+ * :func:`nearbyMarkers`.
+ */
+export function markersInBounds(
+  markers: MapMarker[],
+  bounds: ChartBounds,
+  pad: number = 0.25,
+  limit: number = MAX_NEARBY_MARKERS,
+): MapMarker[] {
+  const dx = (bounds.maxX - bounds.minX) * pad;
+  const dy = (bounds.maxY - bounds.minY) * pad;
+  const minX = bounds.minX - dx;
+  const maxX = bounds.maxX + dx;
+  const minY = bounds.minY - dy;
+  const maxY = bounds.maxY + dy;
+  const inside = markers.filter(
+    (marker) =>
+      marker.x >= minX && marker.x <= maxX && marker.y >= minY && marker.y <= maxY,
+  );
+  if (inside.length <= limit) return inside;
+  return inside
+    .map((marker, index) => ({ marker, index, priority: priorityOf(marker) }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .slice(0, limit)
+    .map((entry) => entry.marker);
+}
+
+/** Stable key for the visible marker set (region + rounded viewport). */
+export function boundsKey(
+  region: string,
+  bounds: ChartBounds | null,
+  count: number,
+  collected: number,
+): string {
+  if (!bounds) return `${region}:none:${count}:${collected}`;
+  const step = 64;
+  return [
+    region,
+    Math.round(bounds.minX / step),
+    Math.round(bounds.minY / step),
+    Math.round(bounds.maxX / step),
+    Math.round(bounds.maxY / step),
+    count,
+    collected,
+  ].join(":");
+}
+
 /**
  * Whether a Leaflet zoom event came from the user (wheel, pinch, double tap,
  * zoom control) rather than a programmatic ``setView``/``fitBounds``.

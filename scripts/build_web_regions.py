@@ -29,6 +29,8 @@ import math
 import shutil
 import sys
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,10 @@ if str(ROOT) not in sys.path:
 from tracker.tiles import TILE_FORMATS, build_tile_pyramid  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
+
+#: Public appsample CDN serving one PNG per marker type (``markers-v1``).
+MARKER_ICON_BASE = "https://game-cdn.appsample.com/ww/markers-v1"
+MARKER_ICON_HEADERS = {"User-Agent": "Mozilla/5.0 (wuwa-live-map asset builder)"}
 
 CACHE = ROOT / "assets" / "appsample_cache"
 CHARTS = CACHE / "charts"
@@ -109,12 +115,57 @@ GLOBAL_MINERAL = {"z401", "z402", "z403", "z404", "z405"}
 
 
 def _icon_name(type_id: str, raw_type: str) -> str:
-    """Approximate appsample's Leaflet icon URL rule."""
-    if type_id in {"z1", "z2"}:
-        return type_id
-    if raw_type and raw_type != type_id:
-        return f"{raw_type}-pin"
-    return f"{type_id}-pin"
+    """Icon file stem: appsample serves ``markers-v1/<type>.png``.
+
+    ``type`` is the category id (``z9``, ``z401``) used both by the CDN and by
+    the marker rows, so the UI can resolve ``icons/<type>.png`` directly.
+    """
+    return type_id or raw_type
+
+
+def download_marker_icons(
+    out_dir: Path,
+    types: set[str],
+    *,
+    workers: int = 8,
+) -> dict[str, int]:
+    """Cache one appsample PNG per marker type under ``out_dir/icons``.
+
+    Existing non-empty files are kept, so reruns only fetch new types. A type
+    whose download fails is skipped (the UI then draws its category fallback)
+    instead of aborting the whole chart build.
+    """
+    icons_dir = out_dir / "icons"
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    todo = [
+        type_id
+        for type_id in sorted(types)
+        if type_id and not (icons_dir / f"{type_id}.png").is_file()
+    ]
+
+    def fetch(type_id: str) -> bool:
+        url = f"{MARKER_ICON_BASE}/{type_id}.png"
+        try:
+            request = urllib.request.Request(url, headers=MARKER_ICON_HEADERS)
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = response.read()
+        except OSError:
+            return False
+        if not data.startswith(b"\x89PNG"):
+            return False
+        (icons_dir / f"{type_id}.png").write_bytes(data)
+        return True
+
+    fetched = 0
+    if todo:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            fetched = sum(1 for ok in pool.map(fetch, todo) if ok)
+    return {
+        "types": len(types),
+        "cached": len(types) - len(todo),
+        "fetched": fetched,
+        "failed": len(todo) - fetched,
+    }
 
 
 def _global_group(type_id: str) -> str:
@@ -507,6 +558,20 @@ def main(argv: list[str] | None = None) -> int:
             skip_tiles=args.skip_tiles,
             tile_format=args.tile_format,
         )
+
+    all_types: set[str] = set()
+    for _slug, mid, _kind in CATALOG:
+        all_types.update(
+            str(row["type"]) for row in markers if int(row["mid"]) == mid
+        )
+    icon_report = download_marker_icons(out_dir, all_types)
+    print(
+        "marker icons: "
+        f"{icon_report['types']} types, {icon_report['cached']} cached, "
+        f"{icon_report['fetched']} downloaded, {icon_report['failed']} failed "
+        f"-> {out_dir / 'icons'}",
+        flush=True,
+    )
 
     index_path = out_dir / "regions.json"
     if args.all:

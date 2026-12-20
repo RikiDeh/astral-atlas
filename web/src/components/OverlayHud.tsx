@@ -17,10 +17,11 @@ import {
 } from "../lib/mapMatch";
 import { getMarkerSprites } from "../lib/markerSprites";
 import {
+  boundsKey,
   followZoom,
   isUserZoomEvent,
-  nearbyKey,
-  nearbyMarkers,
+  markersInBounds,
+  type ChartBounds,
 } from "../lib/miniMap";
 import type {
   ConnectionStatus,
@@ -160,6 +161,8 @@ export function OverlayHud() {
   const liveRef = useRef<L.Marker | null>(null);
   const nearRef = useRef<L.LayerGroup | null>(null);
   const spritesRef = useRef<Map<string, SpriteMarker>>(new Map());
+  const markersRef = useRef<MapMarker[]>([]);
+  const activeRegionRef = useRef<MapRegion | null>(null);
   const lastNearKey = useRef<string>("");
   const resumeTimer = useRef<number | null>(null);
   const manualRef = useRef(false);
@@ -253,6 +256,8 @@ export function OverlayHud() {
   const position =
     activeRegion === null ? null : matchOnMap(activeRegion, payload);
   positionRef.current = position;
+  markersRef.current = activeMarkers;
+  activeRegionRef.current = activeRegion;
 
   // Create the Leaflet map once per chart. Pan/zoom by the user is allowed and
   // pauses following; Leaflet's own tiles/markers are added below.
@@ -398,19 +403,28 @@ export function OverlayHud() {
 
   // Draw the real marker icons near the viewport. Priority (waypoints, chests,
   // bosses first) keeps the capped set useful, and collected marks stay dimmed.
-  useEffect(() => {
+  const syncVisibleMarkers = useCallback(() => {
     const map = mapRef.current;
     const layer = nearRef.current;
-    if (!map || !layer || activeRegion === null) return;
-    const centre = position ?? { x: activeRegion.width / 2, y: activeRegion.height / 2 };
-    const nearby = nearbyMarkers(activeMarkers, centre);
-    const key = nearbyKey(activeRegion.region, centre, 2400 * 1.4, nearby.length, collected.size);
+    if (!map || !layer || activeRegionRef.current === null) return;
+    // Viewport in chart pixels (CRS.Simple: latlng = (-y, x)), plus a margin.
+    const view = map.getBounds();
+    const bounds: ChartBounds = {
+      minX: view.getWest(),
+      maxX: view.getEast(),
+      minY: -view.getNorth(),
+      maxY: -view.getSouth(),
+    };
+    const markers = markersRef.current;
+    const visible = markersInBounds(markers, bounds);
+    const collectedNow = collectedRef.current;
+    const key = boundsKey(activeRegionRef.current.region, bounds, visible.length, collectedNow.size);
     if (key === lastNearKey.current) return;
     lastNearKey.current = key;
     layer.clearLayers();
     spritesRef.current.clear();
     const renderer = L.canvas({ padding: 0.5 });
-    for (const marker of nearby) {
+    for (const marker of visible) {
       const spriteMarker = new SpriteMarker(toLatLng(marker.x, marker.y), {
         renderer,
         radius: 10,
@@ -420,12 +434,26 @@ export function OverlayHud() {
         interactive: false,
       });
       const sprites = getMarkerSprites(marker, () => spriteMarker.redraw());
-      const isCollected = collectedRef.current.has(marker.id);
-      spriteMarker.setSprite(isCollected ? sprites.collected : sprites.normal, isCollected ? 16 : 24);
+      const isCollected = collectedNow.has(marker.id);
+      spriteMarker.setSprite(
+        isCollected ? sprites.collected : sprites.normal,
+        isCollected ? 16 : 24,
+      );
       spriteMarker.addTo(layer);
       spritesRef.current.set(marker.id, spriteMarker);
     }
-  }, [position?.x, position?.y, activeRegion?.region, activeMarkers, collected]);
+  }, []);
+
+  // Redraw when the viewport moves/zooms or the chart's marker list changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    syncVisibleMarkers();
+    map.on("moveend zoomend", syncVisibleMarkers);
+    return () => {
+      map.off("moveend zoomend", syncVisibleMarkers);
+    };
+  }, [syncVisibleMarkers, activeRegion?.region, activeMarkers, collected]);
 
   // Waypoint pins stay visible even when zoomed out, like the main map.
   const overviewCount = useMemo(

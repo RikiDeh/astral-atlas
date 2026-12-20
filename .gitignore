@@ -19,5 +19,6 @@ config.json
 assets/
 web/public/tiles/
 web/public/markers/
+web/public/icons/
 web/public/regions.json
 *.log
