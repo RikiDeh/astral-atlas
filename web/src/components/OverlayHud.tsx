@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import { stateLabel } from "./StatusBadge";
+import { useCollected } from "../hooks/useCollected";
 import { useTrackerSocket } from "../hooks/useTrackerSocket";
 import { defaultWsUrl, roundCoord, toLatLng } from "../lib/mapCoords";
 import { loadAllDotOffsets } from "../lib/dotOffset";
@@ -14,8 +15,16 @@ import {
   matchOnMap,
   playerTargetChart,
 } from "../lib/mapMatch";
+import { getMarkerSprites } from "../lib/markerSprites";
+import {
+  followZoom,
+  isUserZoomEvent,
+  nearbyKey,
+  nearbyMarkers,
+} from "../lib/miniMap";
 import type {
   ConnectionStatus,
+  MapMarker,
   MapRegion,
   TrackState,
 } from "../lib/types";
@@ -23,8 +32,40 @@ import type {
 const WS_STORAGE_KEY = "wuwa.wsUrl";
 const MAP_STORAGE_KEY = "wuwa.activeMap";
 
-/** How far around the player the mini-map keeps visible, in chart pixels. */
-const MINI_VIEW_PIXELS = 2400;
+/** After this long without a manual pan/zoom the view snaps back to follow. */
+const FOLLOW_RESUME_MS = 6000;
+
+function isOverviewMarker(marker: MapMarker): boolean {
+  if (marker.category === "Waypoint") return true;
+  return marker.type === "z1" || marker.type === "z2" || marker.type === "z3";
+}
+
+/** Marker layer entry that draws the cached sprite on Leaflet's canvas. */
+class SpriteMarker extends L.CircleMarker {
+  sprite: HTMLImageElement | null = null;
+  spriteSize = 22;
+
+  setSprite(sprite: HTMLImageElement, size: number) {
+    this.sprite = sprite;
+    this.spriteSize = size;
+    this.redraw();
+  }
+
+  _updatePath() {
+    const renderer = (this as unknown as { _renderer?: L.Canvas & { _ctx?: CanvasRenderingContext2D } })
+      ._renderer;
+    const point = (this as unknown as { _point?: L.Point })._point;
+    const ctx = renderer?._ctx;
+    if (ctx && point && this.sprite && this.sprite.complete && this.sprite.naturalWidth > 0) {
+      const half = this.spriteSize / 2;
+      // Pins anchor bottom-centre: draw so the tip sits on the coordinate.
+      ctx.drawImage(this.sprite, point.x - half, point.y - this.spriteSize, this.spriteSize, this.spriteSize);
+      return;
+    }
+    const proto = L.CircleMarker.prototype as unknown as { _updatePath?: () => void };
+    proto._updatePath?.call(this);
+  }
+}
 
 function resolveOverlayWsUrl(desktopPort: number | null): string {
   if (typeof window === "undefined") return defaultWsUrl();
@@ -95,31 +136,68 @@ function miniPin(state: TrackState): L.DivIcon {
  * Compact always-on-top mini-map rendered when the desktop shell opens the
  * overlay window with ``?overlay=1``.
  *
- * It follows the player: the chart switches to whichever chart owns the live
- * fix, the view centres on the player and only a handful of nearby markers
- * are drawn. That keeps it cheap over the game while still answering "where
- * am I, what is near me" without alt-tabbing to the main window.
+ * It is a scaled-down version of the main map: the chart that owns the live
+ * fix is shown with its real marker icons, the view follows the player, and a
+ * manual pan/zoom is respected for a few seconds before following resumes.
+ * Nearby markers are capped and prioritised so a 13k-marker chart stays cheap.
  */
 export function OverlayHud() {
   const desktopPort = useDesktopPort();
   const wsUrl = useMemo(() => resolveOverlayWsUrl(desktopPort), [desktopPort]);
   const { payload, status } = useTrackerSocket(wsUrl);
+  const { collected } = useCollected();
   const [regions, setRegions] = useState<MapRegion[]>([]);
   const [regionId, setRegionId] = useState<string | null>(null);
   const [markersLoad, setMarkersLoad] = useState<{
     regionId: string | null;
     load: MarkersLoad;
   } | null>(null);
+  const [manual, setManual] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileRef = useRef<L.TileLayer | null>(null);
   const liveRef = useRef<L.Marker | null>(null);
   const nearRef = useRef<L.LayerGroup | null>(null);
+  const spritesRef = useRef<Map<string, SpriteMarker>>(new Map());
   const lastNearKey = useRef<string>("");
-  const regionIdRef = useRef<string | null>(null);
-  regionIdRef.current = regionId;
+  const resumeTimer = useRef<number | null>(null);
+  const manualRef = useRef(false);
+  manualRef.current = manual;
+  const collectedRef = useRef(collected);
+  collectedRef.current = collected;
 
   const mapForSource = useMemo(() => buildMapForSource(regions), [regions]);
+
+  // Remember a manual pan for a few seconds, then resume following.
+  const noteManual = useCallback(() => {
+    setManual(true);
+    if (resumeTimer.current !== null) window.clearTimeout(resumeTimer.current);
+    resumeTimer.current = window.setTimeout(() => setManual(false), FOLLOW_RESUME_MS);
+  }, []);
+
+  const positionRef = useRef<{ x: number; y: number } | null>(null);
+
+  const followPlayer = useCallback(() => {
+    setManual(false);
+    if (resumeTimer.current !== null) window.clearTimeout(resumeTimer.current);
+    resumeTimer.current = null;
+    const map = mapRef.current;
+    const current = positionRef.current;
+    if (!map || current === null) return;
+    map.setView(
+      toLatLng(current.x, current.y),
+      followZoom(map.getMaxZoom(), map.getSize()),
+      { animate: true },
+    );
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (resumeTimer.current !== null) window.clearTimeout(resumeTimer.current);
+    },
+    [],
+  );
 
   // Load the chart catalog once; the overlay never changes it by hand.
   useEffect(() => {
@@ -172,14 +250,14 @@ export function OverlayHud() {
     markersLoad.regionId === activeRegion.region
       ? markersLoad.load.markers
       : [];
+  const position =
+    activeRegion === null ? null : matchOnMap(activeRegion, payload);
+  positionRef.current = position;
 
-  // Create the Leaflet map once the container and a chart exist. Rebuild the
-  // tile layer when the chart changes.
+  // Create the Leaflet map once per chart. Pan/zoom by the user is allowed and
+  // pauses following; Leaflet's own tiles/markers are added below.
   useEffect(() => {
     if (!containerRef.current || activeRegion === null) return;
-    // Same pyramid convention as the main MapCanvas: z=maxZoom is native
-    // resolution and z=0 is the whole chart, so CRS.Simple is scaled by
-    // 1/2^maxZoom to line map zoom up with tile zoom.
     const crs = L.extend({}, L.CRS.Simple, {
       transformation: new L.Transformation(
         1 / 2 ** activeRegion.maxZoom,
@@ -197,11 +275,11 @@ export function OverlayHud() {
       zoomControl: false,
       attributionControl: false,
       doubleClickZoom: false,
-      scrollWheelZoom: false,
+      scrollWheelZoom: true,
       boxZoom: false,
       keyboard: false,
-      dragging: false,
-      touchZoom: false,
+      touchZoom: true,
+      dragging: true,
       maxBoundsViscosity: 1.0,
     });
     mapRef.current = map;
@@ -212,9 +290,15 @@ export function OverlayHud() {
     map.fitBounds(bounds, { animate: false });
     map.setMaxBounds(bounds.pad(0.5));
     nearRef.current = L.layerGroup().addTo(map);
+    spritesRef.current.clear();
     lastNearKey.current = "";
-    // The overlay window can report its final size a frame after mount;
-    // without this Leaflet keeps the initial size and centres off-screen.
+    setZoomLevel(map.getZoom());
+    map.on("dragstart", noteManual);
+    // A wheel/pinch is a user gesture; programmatic setView is not.
+    map.on("zoomstart", (event: L.LeafletEvent) => {
+      if (isUserZoomEvent(event)) noteManual();
+    });
+    map.on("zoomend", () => setZoomLevel(map.getZoom()));
     map.invalidateSize();
     const observer =
       typeof ResizeObserver !== "undefined"
@@ -225,11 +309,13 @@ export function OverlayHud() {
       observer?.disconnect();
       liveRef.current = null;
       nearRef.current = null;
+      spritesRef.current.clear();
       tileRef.current = null;
+      map.off();
       map.remove();
       mapRef.current = null;
     };
-  }, [activeRegion?.region]);
+  }, [activeRegion?.region, noteManual]);
 
   // Swap the tile pyramid when the chart changes.
   useEffect(() => {
@@ -270,8 +356,6 @@ export function OverlayHud() {
     tileRef.current = tiles;
   }, [activeRegion?.region, activeRegion?.tilesPath]);
 
-  const position =
-    activeRegion === null ? null : matchOnMap(activeRegion, payload);
   const state: TrackState =
     status === "open" ? payload?.state ?? "SEARCHING" : "DISCONNECTED";
   const confidence = payload?.confidence ?? 0;
@@ -280,8 +364,8 @@ export function OverlayHud() {
   const modifier = state.toLowerCase().replaceAll("_", "-");
   const dotOffsets = useMemo(() => loadAllDotOffsets(), [activeRegion?.region]);
 
-  // Live pin + camera follow. Zoom stays close enough to read the terrain
-  // around the player; the chart itself is 4k-14k px wide.
+  // Live pin + camera follow. A manual pan/zoom pauses following until
+  // FOLLOW_RESUME_MS passes or the user presses the follow button.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || activeRegion === null) return;
@@ -303,54 +387,51 @@ export function OverlayHud() {
       liveRef.current.setLatLng(point);
       liveRef.current.setIcon(miniPin(state));
     }
-    // Zoom so MINI_VIEW_PIXELS of chart fit the shorter side of the overlay.
-    map.invalidateSize();
-    const size = map.getSize();
-    const side = Math.max(120, Math.min(size.x, size.y));
-    const zoom = Math.max(
-      0,
-      Math.min(
-        activeRegion.maxZoom,
-        activeRegion.maxZoom + Math.log2(side / MINI_VIEW_PIXELS),
-      ),
-    );
-    map.setView(point, zoom, { animate: false });
+    if (!manualRef.current) {
+      map.invalidateSize();
+      map.setView(point, followZoom(activeRegion.maxZoom, map.getSize()), {
+        animate: false,
+      });
+      setZoomLevel(map.getZoom());
+    }
   }, [position?.x, position?.y, state, activeRegion?.region, activeRegion?.maxZoom]);
 
-  // Draw only the markers near the player (within the view + margin). On a
-  // 13k-marker chart this keeps the overlay to a few dozen canvas circles.
+  // Draw the real marker icons near the viewport. Priority (waypoints, chests,
+  // bosses first) keeps the capped set useful, and collected marks stay dimmed.
   useEffect(() => {
     const map = mapRef.current;
     const layer = nearRef.current;
     if (!map || !layer || activeRegion === null) return;
-    if (position === null) {
-      if (lastNearKey.current !== "") {
-        layer.clearLayers();
-        lastNearKey.current = "";
-      }
-      return;
-    }
-    const radius = MINI_VIEW_PIXELS * 1.4;
-    const nearby = activeMarkers.filter(
-      (marker) =>
-        Math.abs(marker.x - position.x) <= radius &&
-        Math.abs(marker.y - position.y) <= radius,
-    );
-    const key = `${activeRegion.region}:${Math.round(position.x / radius)}:${Math.round(position.y / radius)}:${nearby.length}`;
+    const centre = position ?? { x: activeRegion.width / 2, y: activeRegion.height / 2 };
+    const nearby = nearbyMarkers(activeMarkers, centre);
+    const key = nearbyKey(activeRegion.region, centre, 2400 * 1.4, nearby.length, collected.size);
     if (key === lastNearKey.current) return;
     lastNearKey.current = key;
     layer.clearLayers();
-    for (const marker of nearby.slice(0, 80)) {
-      L.circleMarker(toLatLng(marker.x, marker.y), {
-        radius: 3.5,
-        color: "#041013",
-        weight: 1,
-        fillColor: "#c9a45c",
-        fillOpacity: 0.95,
+    spritesRef.current.clear();
+    const renderer = L.canvas({ padding: 0.5 });
+    for (const marker of nearby) {
+      const spriteMarker = new SpriteMarker(toLatLng(marker.x, marker.y), {
+        renderer,
+        radius: 10,
+        weight: 0,
+        fillOpacity: 0,
+        opacity: 0,
         interactive: false,
-      }).addTo(layer);
+      });
+      const sprites = getMarkerSprites(marker, () => spriteMarker.redraw());
+      const isCollected = collectedRef.current.has(marker.id);
+      spriteMarker.setSprite(isCollected ? sprites.collected : sprites.normal, isCollected ? 16 : 24);
+      spriteMarker.addTo(layer);
+      spritesRef.current.set(marker.id, spriteMarker);
     }
-  }, [position?.x, position?.y, activeRegion?.region, activeMarkers]);
+  }, [position?.x, position?.y, activeRegion?.region, activeMarkers, collected]);
+
+  // Waypoint pins stay visible even when zoomed out, like the main map.
+  const overviewCount = useMemo(
+    () => activeMarkers.filter(isOverviewMarker).length,
+    [activeMarkers],
+  );
 
   return (
     <div className={`overlay-map overlay-map--${modifier}`}>
@@ -361,6 +442,36 @@ export function OverlayHud() {
         <span className="overlay-map__chart">{activeRegion?.label ?? "Chart"}</span>
         <span className="overlay-map__link">{CONNECTION_COPY[status]}</span>
       </div>
+      <div className="overlay-map__tools" role="group" aria-label="Mini-map controls">
+        <button
+          type="button"
+          onClick={() => mapRef.current?.zoomIn(0.5)}
+          aria-label="Zoom in"
+          title="Zoom in"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          onClick={() => mapRef.current?.zoomOut(0.5)}
+          aria-label="Zoom out"
+          title="Zoom out"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className={manual ? "is-manual" : "is-following"}
+          onClick={followPlayer}
+          aria-label="Follow the player again"
+          title={manual ? "Resume following the player" : "Following the player"}
+        >
+          {manual ? "Follow" : "Following"}
+        </button>
+        <span className="overlay-map__count" title="Markers on this chart">
+          {overviewCount}/{activeMarkers.length}
+        </span>
+      </div>
       <div className="overlay-map__coords">
         <span>
           <em>X</em>
@@ -370,7 +481,9 @@ export function OverlayHud() {
           <em>Y</em>
           {roundCoord(world?.y)}
         </span>
-        <span className="overlay-map__conf">{percent}%</span>
+        <span className="overlay-map__conf" title={`Map zoom ${zoomLevel.toFixed(2)}`}>
+          {percent}%
+        </span>
       </div>
     </div>
   );

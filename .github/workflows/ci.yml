@@ -81,8 +81,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: npm ci + build
+      - name: npm ci + test + build
         working-directory: web
         run: |
           npm ci
+          npm test
           npm run build

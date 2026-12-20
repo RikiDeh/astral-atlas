@@ -21,6 +21,7 @@ def test_ci_runs_lint_and_tests_on_linux() -> None:
     assert "bash -n packaging/install.sh" in text
     assert "shellcheck" in text
     assert "npm run build" in text
+    assert "npm test" in text
 
 
 def test_release_workflow_builds_and_attaches_the_archive() -> None:

@@ -28,9 +28,9 @@ export function OverlayControl({ control }: OverlayControlProps) {
           status?.error ||
           (running
             ? monitor
-              ? `Pinned on ${monitor} — drag to move, click-through passes input to the game.`
-              : "Drag the overlay to move it; click-through passes input to the game."
-            : "Small always-on-top window with the live coordinates over the game.")}
+              ? `Pinned on ${monitor} — mini-map follows you; drag or zoom it freely, click-through passes input to the game.`
+              : "Drag the mini-map to move it; click-through passes input to the game."
+            : "Small always-on-top mini-map with your live position and nearby markers.")}
       </p>
       <div className="overlay-control__actions">
         <button

@@ -3055,6 +3055,60 @@ body:has(.overlay-map) {
   color: var(--overlay-tone);
 }
 
+/* Floating mini-map toolbar: zoom, follow toggle, marker count. */
+.overlay-map__tools {
+  position: absolute;
+  z-index: 500;
+  right: 8px;
+  top: 30px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(3, 12, 13, 0.86);
+  backdrop-filter: blur(10px);
+}
+
+.overlay-map__tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--bone-dim);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.overlay-map__tools button:hover {
+  background: rgba(201, 164, 92, 0.16);
+  color: var(--brass-bright);
+}
+
+.overlay-map__tools button.is-following {
+  color: var(--mint);
+}
+
+.overlay-map__tools button.is-manual {
+  color: var(--amber);
+}
+
+.overlay-map__count {
+  padding: 0 5px 0 3px;
+  font-family: var(--sans);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Live pin on the mini-map (smaller than the main map pin). */
 .leaflet-marker-icon.mini-live-shell {
   background: none;

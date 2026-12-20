@@ -159,6 +159,8 @@ game, injeksi DLL, input automation, atau hook.
 | `glibc` terlalu lama (`GLIBC_2.36 not found`) | Bundle dibangun di Debian 12 untuk glibc ≥ 2.36. Perbarui distro atau minta build untuk distro Anda. |
 | `xdg-open`/browser tidak terbuka | Pastikan `xdg-utils` terpasang; `--headless` mencetak URL untuk dibuka manual. |
 | Overlay tidak bisa di-drag | Drag bekerja di jendela overlay; saat click-through aktif, matikan dulu lewat tombol **Click-through** di jendela utama. |
+| Mini-map tidak mengikuti pemain | Kamu baru saja pan/zoom manual: ikuti lagi otomatis setelah ~6 detik, atau tekan **Follow**. Tombol berubah `Following` (mint) ↔ `Follow` (amber). |
+| Marker di mini-map terlalu sedikit | Mini-map menggambar marker terdekat saja (maks 160, prioritas waypoint/chest/boss) agar tetap ringan di atas game. Zoom in untuk melihat sekitar pemain, atau buka jendela utama untuk daftar lengkap. |
 | Port UI bentrok | Aplikasi otomatis memilih port bebas berikutnya; origin tetap `127.0.0.1` dan hanya loopback. |
 
 ## 8. Publikasi & CI (untuk maintainer)
