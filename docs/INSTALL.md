@@ -158,7 +158,7 @@ game, injeksi DLL, input automation, atau hook.
 | `--backend portal` gagal | Pasang xdg-desktop-portal + backend compositor, PipeWire, GStreamer `pipewiresrc`, dan system `python3` dengan `dbus` + PyGObject. |
 | `glibc` terlalu lama (`GLIBC_2.36 not found`) | Bundle dibangun di Debian 12 untuk glibc ≥ 2.36. Perbarui distro atau minta build untuk distro Anda. |
 | `xdg-open`/browser tidak terbuka | Pastikan `xdg-utils` terpasang; `--headless` mencetak URL untuk dibuka manual. |
-| Overlay tidak bisa di-drag | Drag bekerja di jendela overlay; saat click-through aktif, matikan dulu lewat tombol **Click-through** di jendela utama. |
+| Overlay tidak bisa di-drag | Drag di area peta mem-pan peta; geser jendela lewat strip border tipis di tepi mini-map, dan resize lewat grip sudut kanan-bawah (min. 220×160). Saat click-through aktif, drag di mana saja memindahkan jendela. Jangan pakai `--browser` untuk overlay. |
 | Mini-map tidak mengikuti pemain | Kamu baru saja pan/zoom manual: ikuti lagi otomatis setelah ~6 detik, atau tekan **Follow**. Tombol berubah `Following` (mint) ↔ `Follow` (amber). |
 | Marker di mini-map terlalu sedikit | Mini-map menggambar marker terdekat saja (maks 160, prioritas waypoint/chest/boss) agar tetap ringan di atas game. Zoom in untuk melihat sekitar pemain, atau buka jendela utama untuk daftar lengkap. |
 | Port UI bentrok | Aplikasi otomatis memilih port bebas berikutnya; origin tetap `127.0.0.1` dan hanya loopback. |

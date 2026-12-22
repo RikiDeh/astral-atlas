@@ -641,8 +641,18 @@ di aplikasi desktop). Isi overlay (`?overlay=1`):
 - **Peta ringkas** (Leaflet, tile WebP yang sama dengan aplikasi) yang
   otomatis pindah ke chart pemilik posisi live dan selalu memusat pada pemain,
   dengan zoom yang menampilkan ±2.400 px chart di sekitar pemain.
-- **Marker terdekat** (maks. 80 dalam radius tampilan) supaya tetap ringan di
-  chart 13.000+ marker.
+- **Marker terdekat** (maks. 160 di dalam viewport, diprioritaskan waypoint,
+  chest, boss, lalu mineral) dengan ikon appsample asli per tipe, supaya tetap
+  ringan di chart 13.000+ marker.
+- **Ikon mengikuti zoom**: 22 px di zoom native, ±15 px saat mengikuti pemain,
+  dan 8 px saat seluruh chart terlihat, jadi pin tidak menutupi peta.
+- **Navigasi**: drag di area peta = pan peta; tombol `+`/`−` untuk zoom;
+  **Following** berhenti ±6 detik setelah pan/zoom manual lalu kembali
+  mengikuti pemain (atau tekan **Follow** untuk langsung kembali).
+- **Border pindah & resize**: strip tipis di keempat tepi mini-map adalah
+  pegangan untuk memindahkan jendela; grip di sudut kanan-bawah untuk resize
+  (minimum 220×160). Saat **click-through** aktif, drag di mana saja pada
+  overlay memindahkan jendela.
 - **Live pin** dengan warna state (`LOCKED` mint, `SEARCHING` brass, `PAUSED`
   amber, `LOST_LOCK` coral, `DISCONNECTED` slate).
 - Bar atas: state tracker, nama chart aktif, status koneksi. Bar bawah:
@@ -654,6 +664,14 @@ Catatan:
   dipindah ke kanan-atas monitor game lewat `hyprctl`; di compositor lain
   overlay tampil sebagai jendela floating biasa (Wayland tidak mengizinkan
   klien memposisikan window sendiri, jadi bisa muncul di tengah).
+- Di mode helper WebKitGTK, border dan grip memulai drag move/resize native
+  GTK (`begin_move_drag`/`begin_resize_drag`) sehingga ditangani compositor,
+  termasuk di Wayland; resize lewat jalur API memakai dispatcher Lua Hyprland
+  (`hl.dsp.window.resize` lalu `move` agar sudut kiri-atas tetap) dengan
+  fallback GTK di compositor lain.
+- Launcher `.desktop` membuka aplikasi utama saja; overlay tetap dinyalakan
+  lewat tombol **Show overlay** atau jalankan
+  `python scripts/run_desktop.py --overlay`.
 - **Click-through** memakai `Gdk.Window.set_pass_through`, sehingga klik dan
   ketikan diteruskan ke game. Matikan lagi lewat panel atau
   `POST /api/overlay/click-through {"clickThrough": false}`.
@@ -861,8 +879,10 @@ beberapa KB per sesi).
 | `hyprctl`/`grim`/`xdg-open` gagal dari bundle (`GLIBCXX_3.4.32 not found`, `rl_print_keybinding`, `g_pointer_bit_unlock_and_set`) | Bug `LD_LIBRARY_PATH` bundle; perbaiki lewat `tracker.paths.system_env()` di semua spawn proses sistem (sudah diperbaiki 0.7.0, lihat `tests/test_system_env.py`) |
 | `astral-atlas` tidak ditemukan setelah install | Tambahkan `~/.local/bin` ke `PATH`, atau jalankan `~/.local/opt/astral-atlas/AstralAtlas` langsung |
 | `--reader rapid` gagal di bundle | RapidOCR sengaja tidak dibundel; gunakan default CTC (model sudah ada di `_internal/assets/models/`) |
-| Overlay muncul di tengah layar (bukan kanan-atas) | Wayland tidak mengizinkan klien memposisikan window sendiri; di Hyprland overlay dipindah otomatis lewat `hyprctl`. Di compositor lain, drag manual (frameless, easy-drag) |
+| Overlay muncul di tengah layar (bukan kanan-atas) | Wayland tidak mengizinkan klien memposisikan window sendiri; di Hyprland overlay dipindah otomatis lewat `hyprctl`. Di compositor lain, geser lewat border mini-map |
 | Overlay menutupi klik ke game | Nyalakan **Click-through** di panel HUD overlay atau jalankan dengan `--overlay-click-through` |
+| Drag border tidak memindahkan overlay di Wayland | Pakai jendela native (helper WebKitGTK/pywebview), bukan `--browser`. Di helper, border/grip memakai drag native GTK; di Hyprland pindah/resize lewat API juga memakai `hyprctl` |
+| Map mini tidak bisa di-pan | Pastikan klik di area peta (bukan strip border 7 px); saat **Click-through** aktif input memang diteruskan ke game |
 | `Q` tidak menandai apa pun | Butuh posisi live (state `LOCKED`/`PAUSED`) dan marker dalam radius; cek toast yang muncul. Tidak aktif saat fokus di kolom input |
 | `update_appsample_assets.py` gagal parse | Situs appsample berubah struktur bundle JS; lihat pesan error dan perbarui parser di `scripts/update_appsample_assets.py` (tes: `tests/test_update_assets.py`) |
 | HUD ultrawide tidak terbaca (pillarbox) | Pastikan game berjalan borderless 16:9/16:10/4:3 di tengah; tracker memindai offset pillarbox otomatis |
