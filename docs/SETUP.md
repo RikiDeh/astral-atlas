@@ -660,10 +660,13 @@ di aplikasi desktop). Isi overlay (`?overlay=1`):
 
 Catatan:
 
-- Di Hyprland jendela overlay otomatis di-pin (`hl.dsp.window.pin`) dan
-  dipindah ke kanan-atas monitor game lewat `hyprctl`; di compositor lain
-  overlay tampil sebagai jendela floating biasa (Wayland tidak mengizinkan
-  klien memposisikan window sendiri, jadi bisa muncul di tengah).
+- Di Hyprland jendela overlay otomatis di-float, di-resize ke 360×400,
+  dipindah ke kanan-atas monitor game, lalu di-pin (`hl.dsp.window.float` /
+  `resize` / `move` / `pin`) lewat `hyprctl`; tanpa langkah ini Hyprland
+  membuka jendela baru sebagai tiling dan mengabaikan ukuran 360×400. Di
+  compositor lain overlay tampil sebagai jendela floating biasa (Wayland
+  tidak mengizinkan klien memposisikan window sendiri, jadi bisa muncul di
+  tengah).
 - Di mode helper WebKitGTK, border dan grip memulai drag move/resize native
   GTK (`begin_move_drag`/`begin_resize_drag`) sehingga ditangani compositor,
   termasuk di Wayland; resize lewat jalur API memakai dispatcher Lua Hyprland
