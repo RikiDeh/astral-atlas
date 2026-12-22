@@ -151,8 +151,14 @@ describe("markerIconSize", () => {
   });
 
   it("stays readable and bounded", () => {
-    expect(markerIconSize(-10, 6)).toBeGreaterThanOrEqual(10);
-    expect(markerIconSize(6, 6)).toBeLessThanOrEqual(26);
+    expect(markerIconSize(-10, 6)).toBeGreaterThanOrEqual(8);
+    expect(markerIconSize(6, 6)).toBeLessThanOrEqual(22);
     expect(markerIconSize(Number.NaN, 6)).toBe(18);
+  });
+
+  it("is noticeably smaller at the follow zoom and when fully zoomed out", () => {
+    // 360 px overlay -> followZoom(6, 360) ~= 3.26, i.e. ~2.74 levels out.
+    expect(markerIconSize(3.26, 6)).toBeLessThan(18);
+    expect(markerIconSize(0, 6)).toBe(8);
   });
 });

@@ -186,3 +186,59 @@ def test_window_helper_defaults_match_the_overlay_constants() -> None:
     assert window_helper.OVERLAY_WIDTH == overlay.OVERLAY_WIDTH
     assert window_helper.OVERLAY_HEIGHT == overlay.OVERLAY_HEIGHT
     assert window_helper.OVERLAY_TITLE == overlay.OVERLAY_TITLE
+
+
+def test_move_by_on_hyprland_queries_the_current_position(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(
+        overlay,
+        "_find_client",
+        lambda title, timeout=2.0: {
+            "address": "0xabc",
+            "title": title,
+            "at": [100, 50],
+        },
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.move_by_on_hyprland(12, -4) is True
+    assert calls and calls[0][1] == "repl"
+    assert "x=112" in calls[0][2] and "y=46" in calls[0][2]
+
+
+def test_resize_on_hyprland_keeps_the_top_left_corner(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(
+        overlay,
+        "_find_client",
+        lambda title, timeout=2.0: {
+            "address": "0xabc",
+            "title": title,
+            "at": [100, 50],
+        },
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.resize_on_hyprland(520, 300) is True
+    lua = calls[0][2]
+    assert "hl.dsp.window.resize" in lua
+    assert "x=520" in lua and "y=300" in lua
+    assert "hl.dsp.window.move" in lua
+    assert "x=100" in lua and "y=50" in lua
+
+
+def test_resize_on_hyprland_is_a_noop_off_hyprland(monkeypatch) -> None:
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    assert overlay.resize_on_hyprland(300, 300) is False

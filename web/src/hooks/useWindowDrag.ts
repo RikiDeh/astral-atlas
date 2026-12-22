@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 
 /**
  * Border and corner handles for the frameless overlay window.
@@ -84,10 +84,7 @@ export function sendOverlayCommand(
  * ``mode`` ``"move"`` sends the pointer delta to the window; ``"resize"``
  * sends the new size (starting size + delta), clamped to the minimum.
  */
-export function useWindowDrag(
-  mode: "move" | "resize",
-  elementRef: React.RefObject<HTMLElement | null>,
-) {
+export function useWindowDrag(mode: "move" | "resize") {
   const origin = useRef<{ x: number; y: number; width: number; height: number } | null>(
     null,
   );
@@ -131,11 +128,6 @@ export function useWindowDrag(
   const onPointerUp = useCallback(() => {
     origin.current = null;
   }, []);
-
-  useEffect(() => {
-    const element = elementRef.current;
-    if (!element) return;
-  }, [elementRef]);
 
   return { onPointerDown, onPointerMove, onPointerUp };
 }

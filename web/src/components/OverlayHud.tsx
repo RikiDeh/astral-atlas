@@ -464,21 +464,21 @@ export function OverlayHud() {
     [activeMarkers],
   );
 
-  const frameRef = useRef<HTMLDivElement | null>(null);
-  const resizeRef = useRef<HTMLSpanElement | null>(null);
-  const frameDrag = useWindowDrag("move", frameRef);
-  const cornerDrag = useWindowDrag("resize", resizeRef);
+  const moveDrag = useWindowDrag("move");
+  const cornerDrag = useWindowDrag("resize");
 
   return (
     <div className={`overlay-map overlay-map--${modifier}`}>
-      <div
-        ref={frameRef}
-        className="overlay-map__frame"
-        title="Drag to move the mini-map"
-        {...frameDrag}
-      />
+      <div className="overlay-map__frame" aria-hidden="true" />
+      {(["top", "right", "bottom", "left"] as const).map((side) => (
+        <div
+          key={side}
+          className={`overlay-map__edge overlay-map__edge--${side}`}
+          title="Drag to move the mini-map"
+          {...moveDrag}
+        />
+      ))}
       <span
-        ref={resizeRef}
         className="overlay-map__resize"
         title="Drag to resize the mini-map"
         {...cornerDrag}

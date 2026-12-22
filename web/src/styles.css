@@ -2970,19 +2970,57 @@ body:has(.overlay-map) {
   background: #000;
 }
 
-/* Thin frame around the mini-map: the window's move handle. */
+/* Visible frame around the mini-map. It must not catch pointer events: the
+   actual move handles are the four edge strips below, so the map in the
+   middle still pans/zooms normally. */
 .overlay-map__frame {
   position: absolute;
   inset: 0;
   z-index: 600;
-  cursor: move;
-  border: 1px solid rgba(201, 164, 92, 0.45);
+  pointer-events: none;
+  border: 1px solid rgba(201, 164, 92, 0.55);
   border-radius: 6px;
   box-shadow: inset 0 0 0 1px rgba(4, 16, 19, 0.6);
 }
 
-.overlay-map__frame:hover {
-  border-color: rgba(201, 164, 92, 0.85);
+/* Thin edge strips: drag here to move the window. */
+.overlay-map__edge {
+  position: absolute;
+  z-index: 650;
+  cursor: move;
+  touch-action: none;
+}
+
+.overlay-map__edge--top {
+  top: 0;
+  left: 6px;
+  right: 6px;
+  height: 7px;
+}
+
+.overlay-map__edge--bottom {
+  bottom: 0;
+  left: 6px;
+  right: 6px;
+  height: 7px;
+}
+
+.overlay-map__edge--left {
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 7px;
+}
+
+.overlay-map__edge--right {
+  right: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 7px;
+}
+
+.overlay-map__edge:hover {
+  background: rgba(201, 164, 92, 0.22);
 }
 
 /* Bottom-right grip: resize the window. */
@@ -2994,10 +3032,17 @@ body:has(.overlay-map) {
   width: 18px;
   height: 18px;
   cursor: nwse-resize;
+  touch-action: none;
   background:
     linear-gradient(135deg, transparent 46%, rgba(201, 164, 92, 0.75) 46%, rgba(201, 164, 92, 0.75) 54%, transparent 54%),
     linear-gradient(135deg, transparent 70%, rgba(201, 164, 92, 0.55) 70%, rgba(201, 164, 92, 0.55) 78%, transparent 78%);
   border-bottom-right-radius: 6px;
+}
+
+.overlay-map__resize:hover {
+  background:
+    linear-gradient(135deg, transparent 46%, rgba(201, 164, 92, 0.95) 46%, rgba(201, 164, 92, 0.95) 54%, transparent 54%),
+    linear-gradient(135deg, transparent 70%, rgba(201, 164, 92, 0.75) 70%, rgba(201, 164, 92, 0.75) 78%, transparent 78%);
 }
 
 .overlay-map__viewport .leaflet-container {

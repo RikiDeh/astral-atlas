@@ -13,6 +13,7 @@ Nothing here touches the game window: it only places and pins our own window.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -318,6 +319,73 @@ def pin_on_hyprland(title: str = OVERLAY_TITLE, timeout: float = 3.0) -> bool:
         if result.returncode == 0 and "warning" not in result.stdout.lower():
             return True
     return False
+
+
+def move_by_on_hyprland(
+    dx: int, dy: int, title: str = OVERLAY_TITLE, timeout: float = 2.0
+) -> bool:
+    """Move the overlay by a delta on Hyprland.
+
+    Wayland ignores ``window.move()`` from a client, so the border drag of a
+    pywebview overlay is forwarded to the compositor instead.
+    """
+    client = _find_client(title, timeout=timeout)
+    if not client:
+        return False
+    at = client.get("at")
+    if not isinstance(at, (list, tuple)) or len(at) != 2:
+        return False
+    try:
+        x = int(at[0]) + int(dx)
+        y = int(at[1]) + int(dy)
+    except (TypeError, ValueError):
+        return False
+    return place_on_hyprland(x, y, title, timeout=timeout)
+
+
+def resize_on_hyprland(
+    width: int, height: int, title: str = OVERLAY_TITLE, timeout: float = 2.0
+) -> bool:
+    """Resize the overlay on Hyprland while keeping its top-left corner.
+
+    Hyprland re-centres a resized floating window; the second dispatcher moves
+    it back so dragging the corner grip expands down/right from where it was.
+    """
+    binary = shutil.which("hyprctl")
+    if not binary or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return False
+    client = _find_client(title, timeout=timeout)
+    address = client.get("address") if client else None
+    if not address:
+        return False
+    body = (
+        f"hl.dispatch(hl.dsp.window.resize({{window=w, x={int(width)}, y={int(height)}}})); "
+    )
+    at = client.get("at") if client else None
+    if isinstance(at, (list, tuple)) and len(at) == 2:
+        with contextlib.suppress(TypeError, ValueError):
+            body += (
+                "hl.dispatch(hl.dsp.window.move("
+                f"{{window=w, x={int(at[0])}, y={int(at[1])}}})); "
+            )
+    lua = (
+        _hypr_lua_window(address)
+        + 'if not w then return "missing" end; '
+        + body
+        + "return 'ok'"
+    )
+    try:
+        result = subprocess.run(
+            [binary, "repl", lua],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=system_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and "warning" not in result.stdout.lower()
 
 
 def pass_through(native: object, enabled: bool) -> bool:

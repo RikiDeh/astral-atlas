@@ -26,7 +26,9 @@ import contextlib
 import ctypes
 import json
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import threading
 import warnings
@@ -87,6 +89,26 @@ def emit(payload: dict) -> None:
         sys.stdout.flush()
 
 
+def _hyprctl(args: list[str], timeout: float = 1.5) -> str | None:
+    """Run ``hyprctl`` when inside a Hyprland session (None otherwise)."""
+    binary = shutil.which("hyprctl")
+    if not binary or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return None
+    try:
+        result = subprocess.run(
+            [binary, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
 def _die_with_parent() -> None:
     """Ask Linux to terminate this helper if the desktop process dies."""
     if not sys.platform.startswith("linux"):
@@ -122,7 +144,87 @@ class HelperApp:
         self.overlay_window = None
         self.overlay_view = None
         self.overlay_manager = None
+        self.overlay_title = OVERLAY_TITLE
+        self.overlay_address: str | None = None
+        self.overlay_x: int | None = None
+        self.overlay_y: int | None = None
         self.click_through = False
+
+    # -- Hyprland window geometry -----------------------------------------
+    # Wayland ignores client-side window.move()/resize(), so on Hyprland the
+    # overlay is moved/resized through its Lua dispatcher API.
+    def _hypr_overlay_client(self) -> dict | None:
+        raw = _hyprctl(["clients", "-j"])
+        if not raw:
+            return None
+        try:
+            clients = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(clients, list):
+            return None
+        matches = [
+            client
+            for client in clients
+            if isinstance(client, dict) and client.get("title") == self.overlay_title
+        ]
+        pid = os.getpid()
+        own = [client for client in matches if client.get("pid") == pid]
+        return (own or matches or [None])[0]
+
+    def _ensure_hypr_overlay(self) -> bool:
+        if self.overlay_address and self.overlay_x is not None and self.overlay_y is not None:
+            return True
+        client = self._hypr_overlay_client()
+        if not client:
+            return False
+        address = client.get("address")
+        at = client.get("at")
+        if not isinstance(address, str) or not address:
+            return False
+        self.overlay_address = address
+        if isinstance(at, (list, tuple)) and len(at) == 2:
+            with contextlib.suppress(TypeError, ValueError):
+                self.overlay_x = int(at[0])
+                self.overlay_y = int(at[1])
+        return True
+
+    def _hypr_dispatch(self, body: str) -> bool:
+        if not self._ensure_hypr_overlay() or not self.overlay_address:
+            return False
+        code = (
+            "local w; for _,x in ipairs(hl.get_windows()) do "
+            f'if x.address=="{self.overlay_address}" then w=x end end; '
+            'if not w then return "missing" end; '
+            + body
+            + "; return 'ok'"
+        )
+        raw = _hyprctl(["repl", code])
+        return bool(raw and raw.strip() == "ok")
+
+    def _hypr_move_by(self, dx: int, dy: int) -> bool:
+        if not self._ensure_hypr_overlay():
+            return False
+        assert self.overlay_x is not None and self.overlay_y is not None
+        x, y = self.overlay_x + int(dx), self.overlay_y + int(dy)
+        moved = self._hypr_dispatch(
+            f"hl.dispatch(hl.dsp.window.move({{window=w, x={x}, y={y}}}))"
+        )
+        if moved:
+            self.overlay_x, self.overlay_y = x, y
+        return moved
+
+    def _hypr_resize(self, width: int, height: int) -> bool:
+        if not self._ensure_hypr_overlay():
+            return False
+        assert self.overlay_x is not None and self.overlay_y is not None
+        # Hyprland re-centres a resized window; move it back so the grip keeps
+        # the top-left corner in place instead of walking the overlay away.
+        body = (
+            f"hl.dispatch(hl.dsp.window.resize({{window=w, x={int(width)}, y={int(height)}}})); "
+            f"hl.dispatch(hl.dsp.window.move({{window=w, x={self.overlay_x}, y={self.overlay_y}}}))"
+        )
+        return self._hypr_dispatch(body)
 
     def _overlay_content_manager(self):
         """User content manager that receives ``astral`` messages from the UI."""
@@ -164,21 +266,52 @@ class HelperApp:
         except (TypeError, ValueError):
             return
         if action == "move":
-            x, y = window.get_position()
-            window.move(x + dx, y + dy)
+            if not self._hypr_move_by(dx, dy):
+                x, y = window.get_position()
+                window.move(x + dx, y + dy)
         elif action == "resize":
-            width, height = window.get_size()
             try:
                 min_width = int(payload.get("minWidth") or MIN_OVERLAY_WIDTH)
                 min_height = int(payload.get("minHeight") or MIN_OVERLAY_HEIGHT)
             except (TypeError, ValueError):
                 min_width, min_height = MIN_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT
-            new_width = max(min_width, width + dx)
-            new_height = max(min_height, height + dy)
-            window.set_size_request(new_width, new_height)
-            window.resize(new_width, new_height)
+            raw_width = payload.get("width")
+            raw_height = payload.get("height")
+            if raw_width is not None and raw_height is not None:
+                # The page already sends the absolute size; adding dx/dy again
+                # would double-count the drag.
+                try:
+                    new_width = int(raw_width)
+                    new_height = int(raw_height)
+                except (TypeError, ValueError):
+                    return
+            else:
+                width, height = window.get_size()
+                new_width = width + dx
+                new_height = height + dy
+            self._resize_overlay(
+                max(min_width, new_width), max(min_height, new_height)
+            )
+
+    def _resize_overlay(self, width: int, height: int) -> bool:
+        """Resize the overlay, preferring Hyprland's dispatcher on Wayland."""
+        window = self.overlay_window
+        if window is None:
+            return False
+        width = max(MIN_OVERLAY_WIDTH, int(width))
+        height = max(MIN_OVERLAY_HEIGHT, int(height))
+        resized = False
+        with contextlib.suppress(Exception):
+            resized = self._hypr_resize(width, height)
+        if not resized:
             with contextlib.suppress(Exception):
-                self._emit_overlay_size()
+                # Fallback for X11 and other compositors. GTK's size request
+                # grows the window on Wayland when the compositor has no
+                # Hyprland-style resize dispatcher.
+                window.set_size_request(width, height)
+                window.resize(width, height)
+        self._emit_overlay_size(width, height)
+        return True
 
     # -- windows -----------------------------------------------------------
     def _webview(self, manager=None):
@@ -226,8 +359,9 @@ class HelperApp:
         height = int(payload.get("height") or OVERLAY_HEIGHT)
         x = int(payload.get("x") or 0)
         y = int(payload.get("y") or 0)
+        title = str(payload.get("title") or OVERLAY_TITLE)
         view = self._webview(self._overlay_content_manager())
-        window = self.Gtk.Window(title=str(payload.get("title") or OVERLAY_TITLE))
+        window = self.Gtk.Window(title=title)
         window.set_decorated(False)
         window.set_resizable(True)
         window.set_keep_above(True)
@@ -249,6 +383,10 @@ class HelperApp:
             window.move(x, y)
         self.overlay_window = window
         self.overlay_view = view
+        self.overlay_title = title
+        self.overlay_address = None
+        self.overlay_x = None
+        self.overlay_y = None
         self.click_through = bool(payload.get("clickThrough"))
         applied = self.apply_click_through(self.click_through)
         return {
@@ -262,6 +400,9 @@ class HelperApp:
         window = self.overlay_window
         self.overlay_window = None
         self.overlay_view = None
+        self.overlay_address = None
+        self.overlay_x = None
+        self.overlay_y = None
         self.click_through = False
         if window is not None:
             with contextlib.suppress(Exception):
@@ -285,18 +426,15 @@ class HelperApp:
             height = max(MIN_OVERLAY_HEIGHT, int(payload.get("height") or 0))
         except (TypeError, ValueError):
             return {"ok": False, "running": True, "error": "ukuran tidak valid"}
-        with contextlib.suppress(Exception):
-            # On Wayland Gtk.Window.resize() is a no-op for an already shown
-            # window; the size request is what actually drives the allocation.
-            window.set_size_request(width, height)
-            window.resize(width, height)
+        self._resize_overlay(width, height)
         return {"ok": True, "running": True, "width": width, "height": height}
 
-    def _emit_overlay_size(self) -> None:
+    def _emit_overlay_size(self, width: int | None = None, height: int | None = None) -> None:
         window = self.overlay_window
         if window is None:
             return
-        width, height = window.get_size()
+        if width is None or height is None:
+            width, height = window.get_size()
         emit({"event": "overlay-size", "width": width, "height": height})
 
     def apply_click_through(self, enabled: bool) -> bool:
@@ -315,19 +453,55 @@ class HelperApp:
 
     # -- events ------------------------------------------------------------
     def _begin_drag(self, _widget, event) -> bool:
-        """Move the overlay by dragging when click-through is on.
+        """Start a native move/resize drag when the press lands on the frame.
 
-        With click-through the map cannot be panned (input goes to the game),
-        so dragging the window is the useful behaviour. Without it the map owns
-        the pointer and only the UI border moves the window.
+        The overlay's page draws a 6 px border and an 18 px bottom-right grip.
+        On Wayland moving/resizing through the compositor (``begin_move_drag``
+        / ``begin_resize_drag``) is the only reliable route: a client cannot
+        position itself, and a page drag using screen coordinates loops when
+        the window moves under the pointer. Presses inside the map return
+        False so WebKit still pans and zooms it.
         """
         window = self.overlay_window
-        if window is None or not self.click_through:
+        if window is None:
             return False
-        with contextlib.suppress(Exception):
-            window.begin_move_drag(
-                int(event.button), int(event.x_root), int(event.y_root), int(event.time)
-            )
+        try:
+            x = int(event.x)
+            y = int(event.y)
+            button = int(event.button)
+            x_root = int(event.x_root)
+            y_root = int(event.y_root)
+            timestamp = int(event.time)
+            width, height = window.get_size()
+        except (AttributeError, TypeError, ValueError):
+            return False
+        corner = 22
+        edge = 8
+        in_resize = x >= width - corner and y >= height - corner
+        in_move = x <= edge or y <= edge or x >= width - edge or y >= height - edge
+        if self.click_through:
+            # Pass-through windows normally receive no input; if the hint was
+            # rejected, still offer dragging anywhere.
+            with contextlib.suppress(Exception):
+                window.begin_move_drag(button, x_root, y_root, timestamp)
+            return False
+        if in_resize:
+            with contextlib.suppress(Exception):
+                window.begin_resize_drag(
+                    self.Gdk.WindowEdge.SOUTH_EAST,
+                    button,
+                    x_root,
+                    y_root,
+                    timestamp,
+                )
+                return True
+            return False
+        if in_move:
+            with contextlib.suppress(Exception):
+                window.begin_move_drag(button, x_root, y_root, timestamp)
+                return True
+            return False
+        # Inside the map: let WebKit pan, zoom and click the mini-map.
         return False
 
     def _on_overlay_delete(self, *_args) -> bool:

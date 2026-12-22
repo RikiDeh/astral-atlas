@@ -929,7 +929,11 @@ class OverlayController:
             nudge = getattr(window, "nudge", None)
             if callable(nudge):
                 nudge(dx, dy)
-            else:
+            elif not overlay_helpers.move_by_on_hyprland(
+                int(dx), int(dy), self.title
+            ):
+                # Wayland compositors ignore client-side moves; Hyprland was
+                # handled above, other compositors/X11 use the window API.
                 x = int(getattr(window, "x", 0) or 0) + int(dx)
                 y = int(getattr(window, "y", 0) or 0) + int(dy)
                 with contextlib.suppress(Exception):
@@ -945,11 +949,18 @@ class OverlayController:
             width = max(220, int(width))
             height = max(160, int(height))
             resizer = getattr(window, "resize", None)
-            if callable(resizer):
+            if callable(resizer) and hasattr(window, "channel"):
+                # Helper-backed overlay: the helper owns GTK/Hyprland resizing.
                 resizer(width, height)
-            else:
-                with contextlib.suppress(Exception):
-                    window.resize(width, height)
+            elif not overlay_helpers.resize_on_hyprland(
+                width, height, self.title
+            ):
+                if callable(resizer):
+                    with contextlib.suppress(Exception):
+                        resizer(width, height)
+                else:
+                    with contextlib.suppress(Exception):
+                        window.resize(width, height)
             return {"ok": True, "width": width, "height": height}
 
     def status(self) -> dict[str, Any]:
