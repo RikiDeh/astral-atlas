@@ -234,6 +234,18 @@ def _hypr_lua_window(address: str) -> str:
     )
 
 
+def _hypr_result_ok(result: subprocess.CompletedProcess[str]) -> bool:
+    """True only when a hyprctl dispatcher actually applied the request.
+
+    The Lua scripts return ``"missing"`` when the window is not in
+    ``hl.get_windows()`` yet (too early after GTK shows it); hyprctl still
+    exits 0 for that, so checking the exit code alone made the placement retry
+    loop stop before doing anything.
+    """
+    output = (result.stdout or "").strip().lower()
+    return result.returncode == 0 and output == "ok"
+
+
 def place_on_hyprland(
     x: int, y: int, title: str = OVERLAY_TITLE, timeout: float = 3.0
 ) -> bool:
@@ -274,7 +286,7 @@ def place_on_hyprland(
             )
         except (OSError, subprocess.TimeoutExpired):
             continue
-        if result.returncode == 0 and "warning" not in result.stdout.lower():
+        if _hypr_result_ok(result):
             return True
     return False
 
@@ -295,9 +307,11 @@ def pin_on_hyprland(title: str = OVERLAY_TITLE, timeout: float = 3.0) -> bool:
         return False
 
     # Lua API (Hyprland 0.55+): pin the window object from hl.get_windows().
+    # Hyprland only pins floating windows, so float first as well.
     lua = (
         _hypr_lua_window(address)
         + 'if not w then return "missing" end; '
+        + "hl.dispatch(hl.dsp.window.float({window=w})); "
         + "hl.dispatch(hl.dsp.window.pin({window=w})); return 'ok'"
     )
     commands = [
@@ -316,9 +330,82 @@ def pin_on_hyprland(title: str = OVERLAY_TITLE, timeout: float = 3.0) -> bool:
             )
         except (OSError, subprocess.TimeoutExpired):
             continue
-        if result.returncode == 0 and "warning" not in result.stdout.lower():
+        if _hypr_result_ok(result):
             return True
     return False
+
+
+def configure_on_hyprland(
+    x: int,
+    y: int,
+    width: int = OVERLAY_WIDTH,
+    height: int = OVERLAY_HEIGHT,
+    title: str = OVERLAY_TITLE,
+    timeout: float = 2.0,
+) -> bool:
+    """Float, size, position and pin the overlay window on Hyprland.
+
+    Hyprland starts every new GTK window tiled regardless of GTK's requested
+    size, and a tiled window ignores pixel moves and pins. Doing all four
+    dispatches together (once the client is registered) gives the compact
+    frameless overlay its intended 360x400 floating size at the target corner.
+    """
+    binary = shutil.which("hyprctl")
+    if not binary or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return False
+    client = _find_client(title, timeout=timeout)
+    address = client.get("address") if client else None
+    if not address:
+        return False
+    lua = (
+        _hypr_lua_window(address)
+        + 'if not w then return "missing" end; '
+        + "hl.dispatch(hl.dsp.window.float({window=w})); "
+        + f"hl.dispatch(hl.dsp.window.resize({{window=w, x={int(width)}, y={int(height)}}})); "
+        + f"hl.dispatch(hl.dsp.window.move({{window=w, x={int(x)}, y={int(y)}}})); "
+        + "hl.dispatch(hl.dsp.window.pin({window=w})); "
+        + "return 'ok'"
+    )
+    try:
+        result = subprocess.run(
+            [binary, "repl", lua],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=system_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if _hypr_result_ok(result):
+        return True
+    # Older Hyprland builds have no Lua dispatchers; try the legacy commands.
+    applied = False
+    legacy = [
+        ["dispatch", "setfloating", f"address:{address}"],
+        [
+            "dispatch",
+            "resizewindowpixel",
+            f"exact {int(width)} {int(height)},address:{address}",
+        ],
+        ["dispatch", "movewindowpixel", f"exact {int(x)} {int(y)},address:{address}"],
+        ["dispatch", "pin", f"address:{address}"],
+    ]
+    for args in legacy:
+        try:
+            result = subprocess.run(
+                [binary, *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                env=system_env(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if _hypr_result_ok(result):
+            applied = True
+    return applied
 
 
 def move_by_on_hyprland(
@@ -385,7 +472,7 @@ def resize_on_hyprland(
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return result.returncode == 0 and "warning" not in result.stdout.lower()
+    return _hypr_result_ok(result)
 
 
 def pass_through(native: object, enabled: bool) -> bool:
@@ -416,13 +503,16 @@ __all__ = [
     "OVERLAY_TITLE",
     "OVERLAY_WIDTH",
     "Rect",
+    "configure_on_hyprland",
     "hyprland_monitors",
     "monitor_name",
     "monitor_rect",
     "monitor_rects",
+    "move_by_on_hyprland",
     "overlay_position",
     "pass_through",
     "pin_on_hyprland",
     "place_on_hyprland",
     "resolve_overlay_bounds",
+    "resize_on_hyprland",
 ]

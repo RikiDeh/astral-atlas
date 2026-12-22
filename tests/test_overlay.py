@@ -242,3 +242,74 @@ def test_resize_on_hyprland_keeps_the_top_left_corner(monkeypatch) -> None:
 def test_resize_on_hyprland_is_a_noop_off_hyprland(monkeypatch) -> None:
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     assert overlay.resize_on_hyprland(300, 300) is False
+
+
+def test_configure_on_hyprland_floats_resizes_moves_and_pins(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(
+        overlay,
+        "_find_client",
+        lambda title, timeout=2.0: {
+            "address": "0xabc",
+            "title": title,
+            "at": [2631, 21],
+            "floating": False,
+        },
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.configure_on_hyprland(4096, 24, 360, 400) is True
+    lua = calls[0][2]
+    assert "hl.dsp.window.float" in lua
+    assert "hl.dsp.window.resize" in lua and "x=360" in lua and "y=400" in lua
+    assert "hl.dsp.window.move" in lua and "x=4096" in lua and "y=24" in lua
+    assert "hl.dsp.window.pin" in lua
+
+
+def test_configure_on_hyprland_does_not_trust_a_missing_window(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        if command[1] == "repl":
+            return subprocess.CompletedProcess(command, 0, stdout="missing", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="error")
+
+    monkeypatch.setattr(
+        overlay,
+        "_find_client",
+        lambda title, timeout=2.0: {"address": "0xabc", "title": title},
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.configure_on_hyprland(4096, 24, 360, 400) is False
+    # The Lua "missing" answer is not success, so the legacy fallbacks run.
+    assert any(call[1] == "dispatch" for call in calls)
+
+
+def test_place_on_hyprland_retries_when_the_window_is_not_registered(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        if command[1] == "repl":
+            return subprocess.CompletedProcess(command, 0, stdout="missing", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="unknown address")
+
+    monkeypatch.setattr(
+        overlay,
+        "_find_client",
+        lambda title, timeout=2.0: {"address": "0xabc", "title": title},
+    )
+    monkeypatch.setattr(overlay.subprocess, "run", fake_run)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setattr(overlay.shutil, "which", lambda name: "/usr/bin/hyprctl")
+    assert overlay.place_on_hyprland(4096, 24) is False
+    assert len(calls) == 2

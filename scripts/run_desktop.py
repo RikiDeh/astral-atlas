@@ -763,6 +763,7 @@ class OverlayController:
         window_factory: Callable[..., Any] | None = None,
         pin: Callable[[str], bool] | None = None,
         place: Callable[..., bool] | None = None,
+        configure: Callable[..., bool] | None = None,
         pass_through: Callable[[Any, bool], bool] | None = None,
         settle_seconds: float = 2.5,
     ) -> None:
@@ -777,6 +778,14 @@ class OverlayController:
         self._window_factory = window_factory
         self._pin = pin or overlay_helpers.pin_on_hyprland
         self._place = place or overlay_helpers.place_on_hyprland
+        if configure is not None:
+            self._configure = configure
+        elif place is None and pin is None:
+            # Default path: float, size, place and pin in one compositor call
+            # so Hyprland does not leave the overlay tiled at a random size.
+            self._configure = overlay_helpers.configure_on_hyprland
+        else:
+            self._configure = None
         self._pass_through = pass_through or overlay_helpers.pass_through
         self._window: Any | None = None
         self._error: str | None = None
@@ -866,6 +875,21 @@ class OverlayController:
             placed = pinned = False
             deadline = time.monotonic() + max(0.0, self.settle_seconds)
             while not (placed and pinned):
+                if (
+                    self._configure is not None
+                    and rect is not None
+                    and not placed
+                    and not pinned
+                ):
+                    with contextlib.suppress(Exception):
+                        if self._configure(
+                            rect.x + x,
+                            rect.y + y,
+                            self.width,
+                            self.height,
+                            self.title,
+                        ):
+                            placed = pinned = True
                 if not placed and rect is not None:
                     with contextlib.suppress(Exception):
                         placed = bool(self._place(rect.x + x, rect.y + y, self.title))

@@ -384,6 +384,45 @@ def test_overlay_controller_starts_positions_pins_and_stops(desktop_script, monk
     assert controller.status()["running"] is False
 
 
+def test_overlay_controller_configures_the_overlay_in_one_hyprland_call(desktop_script, monkeypatch) -> None:
+    configured: list[tuple[int, int, int, int, str]] = []
+
+    def factory(title: str, url: str, **options: object):
+        return _FakeOverlayWindow(title, url, **options)
+
+    controller = desktop_script.OverlayController(
+        url="http://127.0.0.1:17500/",
+        screens_provider=lambda: [_FakeScreen(1920, 0, 2560, 1440)],
+        configure=lambda x, y, width, height, title: configured.append((x, y, width, height, title)) or True,
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    monkeypatch.setattr(
+        desktop_script.overlay_helpers,
+        "place_on_hyprland",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("place should not run")),
+    )
+    monkeypatch.setattr(
+        desktop_script.overlay_helpers,
+        "pin_on_hyprland",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("pin should not run")),
+    )
+    controller.attach(factory)
+    controller._target_rect = lambda: (desktop_script.overlay_helpers.Rect(1920, 0, 2560, 1440), "HDMI-A-1")  # type: ignore[method-assign]
+    assert controller.start()["ok"] is True
+    expected_x = 1920 + 2560 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN
+    assert configured == [
+        (
+            expected_x,
+            desktop_script.overlay_helpers.OVERLAY_MARGIN,
+            desktop_script.overlay_helpers.OVERLAY_WIDTH,
+            desktop_script.overlay_helpers.OVERLAY_HEIGHT,
+            desktop_script.overlay_helpers.OVERLAY_TITLE,
+        )
+    ]
+    controller.stop()
+
+
 def test_overlay_controller_falls_back_to_window_move_off_hyprland(desktop_script) -> None:
     created: list[_FakeOverlayWindow] = []
     controller = desktop_script.OverlayController(
