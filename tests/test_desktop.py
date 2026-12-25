@@ -729,7 +729,16 @@ def test_overlay_controller_uses_direct_pass_through_for_helper_windows(desktop_
     controller.stop()
 
 
-def test_overlay_border_move_and_resize_use_the_window(desktop_script) -> None:
+def test_overlay_border_move_and_resize_use_the_window(
+    desktop_script, monkeypatch
+) -> None:
+    # The pywebview path must resize through the window object. Keep the test
+    # independent of a live Hyprland session (and of any open overlay window).
+    monkeypatch.setattr(
+        desktop_script.overlay_helpers,
+        "resize_on_hyprland",
+        lambda *args, **kwargs: False,
+    )
     calls = []
 
     class BorderWindow:
