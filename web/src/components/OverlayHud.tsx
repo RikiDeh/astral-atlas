@@ -43,6 +43,25 @@ function isOverviewMarker(marker: MapMarker): boolean {
   return marker.type === "z1" || marker.type === "z2" || marker.type === "z3";
 }
 
+/**
+ * Canvas renderer that tolerates a late animation frame during map teardown.
+ *
+ * Leaflet can run a queued canvas redraw after the renderer's 2D context has
+ * been deleted when the chart switches; the stock ``_clear``/``_draw`` then
+ * throw on the missing context.
+ */
+class SafeCanvas extends L.Canvas {
+  _clear() {
+    if (!(this as unknown as { _ctx?: CanvasRenderingContext2D })._ctx) return;
+    (L.Canvas.prototype as unknown as { _clear: () => void })._clear.call(this);
+  }
+
+  _draw() {
+    if (!(this as unknown as { _ctx?: CanvasRenderingContext2D })._ctx) return;
+    (L.Canvas.prototype as unknown as { _draw: () => void })._draw.call(this);
+  }
+}
+
 /** Marker layer entry that draws the cached sprite on Leaflet's canvas. */
 class SpriteMarker extends L.CircleMarker {
   sprite: HTMLImageElement | null = null;
@@ -162,6 +181,7 @@ export function OverlayHud() {
   const tileRef = useRef<L.TileLayer | null>(null);
   const liveRef = useRef<L.Marker | null>(null);
   const nearRef = useRef<L.LayerGroup | null>(null);
+  const rendererRef = useRef<L.Canvas | null>(null);
   const spritesRef = useRef<Map<string, SpriteMarker>>(new Map());
   const markersRef = useRef<MapMarker[]>([]);
   const activeRegionRef = useRef<MapRegion | null>(null);
@@ -297,6 +317,10 @@ export function OverlayHud() {
     map.fitBounds(bounds, { animate: false });
     map.setMaxBounds(bounds.pad(0.5));
     nearRef.current = L.layerGroup().addTo(map);
+    // One canvas renderer per chart: marker rebuilds during panning reuse it
+    // instead of leaking a fresh canvas, and it is removed cleanly with the map
+    // when the player moves to another chart.
+    rendererRef.current = new SafeCanvas({ padding: 0.5 }).addTo(map);
     spritesRef.current.clear();
     lastNearKey.current = "";
     setZoomLevel(map.getZoom());
@@ -316,6 +340,7 @@ export function OverlayHud() {
       observer?.disconnect();
       liveRef.current = null;
       nearRef.current = null;
+      rendererRef.current = null;
       spritesRef.current.clear();
       tileRef.current = null;
       map.off();
@@ -425,7 +450,8 @@ export function OverlayHud() {
     lastNearKey.current = key;
     layer.clearLayers();
     spritesRef.current.clear();
-    const renderer = L.canvas({ padding: 0.5 });
+    const renderer = rendererRef.current;
+    if (!renderer) return;
     for (const marker of visible) {
       const spriteMarker = new SpriteMarker(toLatLng(marker.x, marker.y), {
         renderer,
@@ -435,7 +461,13 @@ export function OverlayHud() {
         opacity: 0,
         interactive: false,
       });
-      const sprites = getMarkerSprites(marker, () => spriteMarker.redraw());
+      const sprites = getMarkerSprites(marker, () => {
+        // An icon may finish loading after the chart switched; only redraw
+        // markers that are still attached to a live map.
+        if ((spriteMarker as unknown as { _map?: L.Map | null })._map) {
+          spriteMarker.redraw();
+        }
+      });
       const isCollected = collectedNow.has(marker.id);
       const size = markerIconSize(map.getZoom(), map.getMaxZoom());
       spriteMarker.setSprite(
