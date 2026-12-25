@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD): WuWa Live Interactive Map
 
-> **Versi:** 0.4 (mode OCR koordinat + aplikasi desktop)
-> **Status:** Mode utama (OCR koordinat HUD → chart appsample) berjalan di mesin dev (Hyprland, 1920×1080). Aplikasi desktop (pywebview) sudah jalan; cross-platform Windows/X11 sudah punya backend capture tapi belum diuji di mesin aslinya.
+> **Versi:** 0.5 (mode OCR koordinat + aplikasi desktop + portabilitas lintas platform)
+> **Status:** Mode utama (OCR koordinat HUD → chart appsample) berjalan di mesin dev (Hyprland, 1920×1080). Aplikasi desktop (pywebview) sudah jalan; cross-platform Windows/X11 sudah punya backend capture tapi belum diuji di mesin aslinya. Target produk: **fitur yang sama di distro Linux apa pun, WM/compositor apa pun, X11/Wayland, dan Windows, tanpa edit config pengguna** — rincian backend dan celahnya ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
 > Poin bertanda **[ASUMSI]** masih perlu divalidasi pada dataset, resolusi, dan platform lain.
 >
 > **Fase lama (CV minimap):** masked `TM_CCOEFF_NORMED` (skala 1.640) menemukan karakter di `(1024, 750)` dengan skor `0.640`. Jalur ini digantikan OCR koordinat HUD karena lebih akurat dan bebas kalibrasi layar; kodenya masih ada sebagai arsip.
@@ -34,6 +34,20 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
    - Keputusan (preprocessing, threshold, skala) ditentukan dari data nyata, bukan tebakan.
 5. **Legal-Clean Repo:**
    - Repo tidak berisi aset hak cipta Kuro Games (lihat bagian 8).
+6. **Platform-Agnostic (bukan tool khusus mesin dev):**
+   - Mesin dev (CachyOS + Hyprland, 1920×1080) hanya referensi pengujian, bukan
+     batasan produk. Pengguna Fedora, Arch, Debian, openSUSE, GNOME, KDE, Sway,
+     Hyprland, X11, atau Windows 10/11 harus menikmati **fitur yang sama**
+     (hotkey global, overlay mini-map + click-through, capture, OCR, launcher).
+   - Backend khusus platform dibungkus antarmuka yang sama dan dipilih otomatis
+     dengan fallback berlapis; backend khusus compositor hanya fast-path
+     opsional. Tidak ada path, monitor, atau kelas jendela yang di-hardcode.
+   - **Zero-config:** pengguna tidak wajib mengedit config WM/compositor/OS
+     untuk fitur apa pun, termasuk keybind. Keybind default harus jalan
+     langsung dan bisa diubah dari UI aplikasi.
+   - Backend yang aktif, hotkey terdaftar, dan alasan fallback/bentrok wajib
+     terlihat di UI atau `--doctor` (tidak boleh gagal diam-diam). Rincian
+     desain dan status per platform: [`docs/PORTABILITY.md`](PORTABILITY.md).
 
 ---
 
@@ -74,12 +88,16 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 **Matriks dukungan (target rilis):**
 
-| Platform | Backend capture | Status |
-| :--- | :--- | :--- |
-| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | Diuji penuh (mesin dev) |
-| Linux X11 | `mss` | Backend siap; perlu mesin/VM penguji |
-| Linux GNOME/KDE Wayland | `portal` | Backend siap; perlu penguji |
-| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Backend siap; perlu mesin/penguji Windows |
+| Platform | Backend capture | Hotkey global (target) | Overlay (target) | Status uji |
+| :--- | :--- | :--- | :--- | :--- |
+| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | portal/evdev; fast-path `hyprctl` (Hyprland) | Hyprland: `hyprctl`; lainnya perlu backend | Diuji penuh hanya Hyprland |
+| Linux X11 (distro/WM apa pun) | `mss` | XRecord, fallback `XGrabKey` | Win32-like window API + GTK click-through | X11 nyata perlu penguji |
+| Linux GNOME/KDE Wayland | `portal` | portal `GlobalShortcuts`/evdev | perlu backend posisi/pin | Backend capture siap; perlu penguji |
+| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Raw Input, fallback `RegisterHotKey` | Win32 posisi/pin + click-through layered | Backend capture siap; perlu mesin/penguji Windows |
+
+Hotkey global tidak boleh bergantung pada satu compositor: Hyprland runtime
+bind hanya fast-path opsional. Detail backend, kriteria selesai, dan celah
+yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
 
 **Resolusi:** strip HUD diskalakan dari `min(width/1600, height/900)` sehingga
 1080p, 1440p, 16:10, dan 720p tidak butuh kalibrasi. Akurasi divalidasi di
@@ -167,22 +185,23 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   `--overlay-monitor`, `--overlay-click-through`, API `/api/overlay/*`): jendela
   frameless 360×400 berisi peta ringkas Leaflet yang mengikuti pemain (chart
   pindah otomatis ke pemilik posisi live, kamera berpusat pada pemain, zoom
-  ±2.400 px chart), marker terdekat (maks. 80), live pin berwarna state, serta
-  bar state/chart/koneksi dan koordinat X/Y + confidence. Di Hyprland otomatis
-  dipindah ke kanan-atas monitor game dan di-pin; click-through meneruskan input
-  ke game. Tidak pernah menyentuh jendela game. Tersedia di kedua mode jendela
-  native (pywebview dan helper WebKitGTK system Python lewat protokol
-  stdin/stdout); tidak tersedia di mode `--browser`.
+  ±2.400 px chart), marker terdekat (maks. 160 sesuai viewport), live pin
+  berwarna state, serta bar state/chart/koneksi dan koordinat X/Y +
+  confidence. Overlay bisa di-drag, di-resize dari sudut, di-pan/zoom, dan
+  punya tombol Follow. Di Hyprland otomatis di-float/resize/dipindah ke
+  kanan-atas monitor game dan di-pin; click-through meneruskan input ke game.
+  Tidak pernah menyentuh jendela game. Tersedia di kedua mode jendela native
+  (pywebview dan helper WebKitGTK system Python lewat protokol stdin/stdout);
+  tidak tersedia di mode `--browser`. **Target FR-32:** perilaku yang sama
+  (posisi/pin, click-through, multi-monitor/DPI) harus jalan di Windows, X11,
+  dan Wayland non-Hyprland, bukan hanya Hyprland.
 - **FR-26:** Dukungan ultrawide/pillarbox: `pillarbox_offsets` menghitung posisi
   HUD untuk 16:9/16:10/4:3 di tengah layar 21:9/32:9; band HUD tracker/portal
   melebar dan `CtcReader` memindai offset horizontal saat x=0 tidak yakin.
 - **FR-27:** Hotkey quick-mark `Q`: menandai/membatalkan marker terdekat dari
   posisi live (radius mengikuti lebar chart) dengan toast singkat; diabaikan
-  saat mengetik di input. Di Hyprland hotkey global terdaftar otomatis tanpa
-  edit config (`Alt + Q` quick-mark, `Alt + M` toggle overlay, `Alt + C` toggle
-  click-through) lewat bind runtime non-consuming yang dibersihkan saat keluar;
-  callback loopback memakai SSE `/api/events`. Bind yang bentrok dilewati dan
-  dilaporkan di panel overlay; `--no-hotkeys` mematikannya.
+  saat mengetik di input. Global hotkey (quick-mark, toggle overlay, toggle
+  click-through) mengikuti FR-31; saat ini baru backend Hyprland yang ada.
 - **FR-28:** Alur update aset: `scripts/update_appsample_assets.py` mengunduh
   metadata appsample dari sumber publik (marker bundle + mirror, markerNames,
   bundle JS situs untuk config peta, nama region, kategori marker) dan bisa
@@ -207,6 +226,30 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   bila `gi` tidak cocok dengan Python bundle, termasuk overlay HUD. Semua spawn
   proses sistem memakai `tracker.paths.system_env()` agar `LD_LIBRARY_PATH`
   bundle tidak bocor.
+- **FR-31:** Hotkey global lintas platform tanpa edit config pengguna: satu
+  antarmuka aksi (`quick-mark`, `toggle-overlay`, `toggle-click-through`)
+  dengan backend per OS/sesi yang dipilih otomatis dan fallback berlapis.
+  Target backend: Windows **Raw Input** (`RIDEV_INPUTSINK` via `ctypes`) dengan
+  fallback `RegisterHotKey`; Linux X11 **XRecord/XInput2** pasif dengan
+  fallback `XGrabKey`; Linux Wayland **XDG Desktop Portal GlobalShortcuts**
+  dengan fallback **evdev** pasif `/dev/input`; Hyprland bind runtime
+  `hyprctl eval` sebagai fast-path opsional (**sudah ada**); macOS
+  `CGEventTap` (opsional). Default `Alt + Q` / `Alt + M` / `Alt + C`, bisa
+  diubah dari UI aplikasi (disimpan di data aplikasi), non-consuming bila
+  memungkinkan, bentrok terdeteksi dan dilaporkan di UI/`--doctor`. Status
+  per platform dan celahnya: [`docs/PORTABILITY.md`](PORTABILITY.md).
+- **FR-32:** Paritas overlay & deteksi jendela/monitor lintas platform:
+  penempatan/pin dan click-through overlay di Windows (Win32 layered +
+  transparent), X11 (EWMH/XRandR), dan Wayland non-Hyprland (protokol/portal
+  atau posisi default yang jujur); click-through Windows wajib melaporkan
+  `applied` dengan benar; DPI scaling dan offset multi-monitor diikuti di
+  semua OS. Deteksi jendela/monitor game memakai backend per OS (bukan hanya
+  `hyprctl`) dan dipakai bersama oleh tracker dan overlay.
+- **FR-33:** Paket & CI lintas platform: bundle Windows (`.exe`/onedir) dengan
+  fitur setara arsip Linux; arsip Linux dibangun dengan glibc yang benar-benar
+  dijanjikan; CI menjalankan matriks Linux + Windows dan tes integrasi backend
+  (Xvfb/X11, `SendInput` Windows, portal DBus palsu) sehingga klaim
+  cross-platform terjaga otomatis.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
@@ -231,6 +274,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | **Lock rate** **[ASUMSI]** | `> 95%` frame berjalan normal berstatus `LOCKED` dengan posisi benar |
 | **False-lock rate** **[ASUMSI]** | `< 1%` frame menampilkan posisi salah dengan status `LOCKED` |
 | **Startup** | ~2.5 s (import + muat model) — sekali per proses |
+| **Portabilitas** | Fitur setara di Linux (distro/WM/X11/Wayland apa pun) & Windows 10/11; hotkey global jalan tanpa edit config; backend aktif & fallback terlihat di UI/`--doctor` |
 
 **Cara pengukuran:** metrik akurasi dihitung secara offline dengan menjalankan engine pada dataset Phase 0 dan membandingkannya dengan titik *ground truth* manual. Angka target di atas adalah titik awal dan **wajib disesuaikan** setelah melihat hasil nyata.
 
@@ -263,6 +307,13 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   (`.github/workflows/`), dan perbaikan isolasi `LD_LIBRARY_PATH` untuk proses
   sistem. Panduan pengguna Linux: `docs/INSTALL.md`; panduan build/rilis:
   `docs/SETUP.md`.
+- **Phase 9 (Portabilitas penuh lintas platform — target, belum selesai):**
+  hotkey global untuk Windows/X11/Wayland non-Hyprland (Raw Input, XRecord,
+  portal + evdev) dan keybind yang bisa diubah dari UI; overlay & deteksi
+  jendela/monitor lintas platform (click-through Windows, posisi/pin non-
+  Hyprland, DPI/multi-monitor); bundle Windows `.exe`; CI matriks Linux +
+  Windows; uji live X11 nyata, GNOME/KDE Wayland, dan Windows. Acuan:
+  [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **Post-MVP:** minimap rotasi (non-Locked North).
 
 ---
@@ -305,6 +356,7 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 | Pin melompat saat transisi (menu/loading) | Sedang | State `PAUSED`/`LOST_LOCK`; gating; test dengan rekaman transisi |
 | Gambar peta pengguna mengandung HUD game / label besar | Sedang | Dokumentasikan pemilihan gambar peta yang bersih; UI tidak menimpa data marker |
 | Panel HUD menutupi sebagian peta di layar kecil | Rendah | Auto-follow memusatkan pin; drawer mobile dengan scrim dan tab |
+| Backend fitur (hotkey/overlay/monitor) terikat satu compositor atau mesin dev | Tinggi | Kontrak fitur netral platform + backend per OS/sesi dengan fallback; Hyprland hanya fast-path; CI matriks OS; status terlihat di UI/`--doctor` (`docs/PORTABILITY.md`) |
 
 ---
 

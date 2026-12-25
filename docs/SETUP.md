@@ -677,7 +677,10 @@ Catatan:
   `python scripts/run_desktop.py --overlay`.
 - **Click-through** memakai `Gdk.Window.set_pass_through`, sehingga klik dan
   ketikan diteruskan ke game. Matikan lagi lewat panel atau
-  `POST /api/overlay/click-through {"clickThrough": false}`.
+  `POST /api/overlay/click-through {"clickThrough": false}`. Jalur `Gdk` ini
+  hanya untuk Linux/GTK; click-through Windows (`WS_EX_LAYERED |
+  WS_EX_TRANSPARENT`) dan posisi/pin non-Hyprland masih target — lihat
+  [`docs/PORTABILITY.md`](PORTABILITY.md).
 - Overlay tidak pernah menyentuh jendela game; ia hanya membaca WebSocket
   tracker yang sama.
 - API loopback: `GET /api/overlay/status`, `POST /api/overlay/start|stop|click-through`
@@ -685,10 +688,17 @@ Catatan:
 
 ### Hotkey global & quick-mark
 
-Tidak perlu mengedit config compositor. Di Hyprland, aplikasi desktop
-mendaftarkan bind **runtime** lewat `hyprctl eval` saat start dan menghapusnya
-saat keluar (tidak menulis file config; bind ditandai `non_consuming` sehingga
-game tetap menerima tombol yang sama):
+**Target produk:** hotkey global yang sama jalan di Windows, X11, dan Wayland
+(GNOME/KDE/Sway/Hyprland) **tanpa pengguna mengedit config apa pun**. Backend
+rencananya: Windows Raw Input (fallback `RegisterHotKey`), X11 XRecord
+(fallback `XGrabKey`), Wayland portal `GlobalShortcuts` + evdev pasif,
+Hyprland bind runtime sebagai fast-path, plus keybind yang bisa diubah dari UI.
+Rincian dan matriks status: [`docs/PORTABILITY.md`](PORTABILITY.md).
+
+**Status saat ini:** baru backend Hyprland yang diimplementasikan. Di Hyprland,
+aplikasi desktop mendaftarkan bind **runtime** lewat `hyprctl eval` saat start
+dan menghapusnya saat keluar (tidak menulis file config; bind ditandai
+`non_consuming` sehingga game tetap menerima tombol yang sama):
 
 | Hotkey | Aksi |
 | :--- | :--- |
@@ -699,8 +709,9 @@ game tetap menerima tombol yang sama):
 Bind hanya dipasang kalau kombinasi itu belum dipakai bind lain (mis. milik
 config pengguna); kalau bentrok, bind dilewati dan dilaporkan di panel **HUD
 overlay** (yang juga menampilkan daftar hotkey aktif). Di compositor selain
-Hyprland (atau Windows) bind global ini belum tersedia; `Q` tetap bekerja saat
-jendela aplikasi fokus. Matikan bind global dengan `--no-hotkeys`.
+Hyprland dan Windows, bind global belum tersedia (target backend di atas);
+`Q` tetap bekerja saat jendela aplikasi fokus. Matikan bind global dengan
+`--no-hotkeys`.
 
 Di dalam jendela aplikasi, tekan **Q** (tanpa Ctrl/Alt/Meta, bukan saat mengetik
 di kolom input) untuk menandai marker terdekat dari posisi live sebagai *found*,
@@ -709,11 +720,14 @@ atau membatalkannya kalau sudah ditandai. Radius pencarian mengikuti lebar chart
 toast singkat berisi nama dan jarak. Shortcut ini bekerja di panel mana pun dan
 tidak mengubah peta aktif.
 
-Cara kerja hotkey global: bind Hyprland menjalankan `curl` (fallback
-`python3`) yang POST ke `http://127.0.0.1:<port-ui>/api/hotkey/<aksi>`; shell
-meneruskannya ke UI lewat server-sent events (`/api/events`) untuk quick-mark,
-atau langsung ke overlay untuk toggle. Event Source tetap tersambung walau
-jendela utama tertutup game, jadi penandaan tetap terjadi saat fokus di game.
+Cara kerja hotkey global (jalur Hyprland saat ini): bind Hyprland menjalankan
+`curl` (fallback `python3`) yang POST ke
+`http://127.0.0.1:<port-ui>/api/hotkey/<aksi>`; shell meneruskannya ke UI
+lewat server-sent events (`/api/events`) untuk quick-mark, atau langsung ke
+overlay untuk toggle. Event Source tetap tersambung walau jendela utama
+tertutup game, jadi penandaan tetap terjadi saat fokus di game. Kontrak
+loopback/SSE ini netral platform dan akan dipakai juga oleh backend Windows,
+X11, dan Wayland lain.
 
 ### Ultrawide & multi-monitor
 

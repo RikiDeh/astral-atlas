@@ -8,6 +8,11 @@ dipasang lewat package manager distro.
 > Ringkas: ekstrak arsip → `./install.sh` → `astral-atlas --doctor` → buka
 > **Astral Atlas** dari menu aplikasi.
 
+> Panduan ini khusus arsip rilis Linux. Target produknya adalah fitur setara di
+> distro Linux apa pun (X11/Wayland, WM/compositor apa pun) dan Windows 10/11
+> tanpa mengedit config pengguna; matriks backend dan celah saat ini ada di
+> [`PORTABILITY.md`](PORTABILITY.md).
+
 ## 1. Prasyarat
 
 | Kebutuhan | Wajib? | Arch / CachyOS | Debian / Ubuntu | Fedora | openSUSE |

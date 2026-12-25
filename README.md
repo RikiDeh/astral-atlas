@@ -3,9 +3,12 @@
 Interactive map untuk **Wuthering Waves** dengan **live character position tracking** berbasis **Passive Screen Capture + Computer Vision (OpenCV)**.  
 Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, tanpa input automation) dan berjalan native di **Linux (X11 & Wayland)** serta **Windows**.
 
+> **Prinsip portabilitas:** mesin dev (CachyOS + Hyprland) hanya referensi pengujian, bukan batasan produk. Fitur yang sama — hotkey global, overlay mini-map + click-through, capture/OCR, launcher — harus bisa dipakai di distro Linux apa pun, WM/compositor apa pun (Hyprland, Sway, GNOME, KDE, X11), dan Windows 10/11, **tanpa pengguna mengedit config WM/compositor/OS**. Backend khusus platform dipilih otomatis dengan fallback dan statusnya terlihat di UI/`--doctor`. Rincian desain, matriks paritas, dan celah saat ini: [`docs/PORTABILITY.md`](docs/PORTABILITY.md).
+
 ## Dokumentasi
 - [Instalasi Linux untuk pengguna (arsip rilis)](docs/INSTALL.md)
 - [Product Requirements Document (PRD)](docs/PRD.md)
+- [Portabilitas Lintas Platform (desain, matriks & celah)](docs/PORTABILITY.md)
 - [Setup, Kalibrasi & Troubleshooting](docs/SETUP.md)
 - [Aset, Update & Lisensi](docs/ASSETS.md)
 
@@ -18,9 +21,9 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
   - **Bundle Linux onedir (PyInstaller):** `scripts/build_bundle.py` membangun `dist/AstralAtlas/` (510 MB / 536 MB blok disk) berisi UI `web/dist`, model CTC 1 MB, manifest/mask chart, dan helper portal; tanpa `assets/maps`, cache chart appsample, atau RapidOCR. Diuji dari salinan `/tmp`: `--help`, `--run-tracker --help`, HTTP headless (15 region, marker, tile WebP, ikon), OCR offline -> `LOCKED mengzhou`, jendela WebKitGTK terbuka, dan backend `mss` start.
   - **X11 `mss` live:** diuji di sesi X11 nyata (Xwayland rootful + jendela GTK): `capture_test.py --backend mss` menangkap frame 1828×513 dalam 2,5–6 ms, dan `--output <nama-monitor>` memilih monitor.
   - **Multi-monitor live:** dengan output virtual Hyprland kedua, `game_visible` mendeteksi game di monitor lain, `grim`/`mss` berpindah monitor (`select_output`), dan OCR mengikuti resolusi monitor baru.
-  - **Overlay mini-map always-on-top (opsional):** `--overlay` atau tombol **Show overlay** di panel kiri membuka mini-map 360×400 (frameless) di kanan-atas monitor game yang mengikuti pemain: chart pindah otomatis, peta berpusat pada posisi live, marker terdekat + live pin, bar state/koordinat/confidence. Di Hyprland otomatis di-pin di atas game, dan mode **click-through** meneruskan input ke game. `?overlay=1` merender mini-map itu.
+  - **Overlay mini-map always-on-top (opsional):** `--overlay` atau tombol **Show overlay** di panel kiri membuka mini-map 360×400 (frameless) di kanan-atas monitor game yang mengikuti pemain: chart pindah otomatis, peta berpusat pada posisi live, marker viewport + ikon asli + live pin, drag/pan/zoom/resize, bar state/koordinat/confidence. Di Hyprland otomatis di-float/di-pin di atas game, dan mode **click-through** meneruskan input ke game. Penempatan/pin/click-through untuk Windows/X11/Wayland lain masih target (lihat [`docs/PORTABILITY.md`](docs/PORTABILITY.md)). `?overlay=1` merender mini-map itu.
   - **Ultrawide:** HUD di layar 21:9/32:9 terbaca baik saat game full-width maupun pillarbox 16:9/16:10/4:3 (band HUD melebar dan reader memindai offset pillarbox).
-  - **Hotkey global & quick-mark:** tombol `Q` menandai/membatalkan marker terdekat dari posisi live (radius mengikuti lebar chart) dengan toast singkat. Di Hyprland aplikasi otomatis memasang bind runtime tanpa mengedit config (`Alt + Q` quick-mark, `Alt + M` toggle overlay, `Alt + C` toggle click-through; non-consuming, dibersihkan saat keluar; `--no-hotkeys` untuk mematikan).
+  - **Hotkey global & quick-mark:** tombol `Q` menandai/membatalkan marker terdekat dari posisi live (radius mengikuti lebar chart) dengan toast singkat. **Target:** hotkey global lintas platform tanpa edit config (`Alt + Q` quick-mark, `Alt + M` toggle overlay, `Alt + C` toggle click-through; Windows Raw Input, X11 XRecord, Wayland portal + evdev, Hyprland fast-path). **Saat ini** baru backend Hyprland yang ada: bind runtime non-consuming via `hyprctl eval`, dibersihkan saat keluar, `--no-hotkeys` untuk mematikan; backend lain belum diimplementasikan.
   - **Alur update aset + lisensi:** `scripts/update_appsample_assets.py` menyegarkan metadata appsample dari sumber publik dan bisa menjalankan seluruh pipeline; rincian sumber/lisensi ada di `docs/ASSETS.md`.
   - **Distribusi Linux (siap dipakai orang lain):** `scripts/build_release.py`
     membangun bundle portabel di Debian 12 (glibc 2.36, CPython 3.11) lalu
