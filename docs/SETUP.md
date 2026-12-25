@@ -683,14 +683,37 @@ Catatan:
 - API loopback: `GET /api/overlay/status`, `POST /api/overlay/start|stop|click-through`
   (hanya `127.0.0.1`, POST menolak origin asing).
 
-### Hotkey quick-mark
+### Hotkey global & quick-mark
 
-Tekan **Q** (tanpa Ctrl/Alt/Meta, bukan saat mengetik di kolom input) untuk
-menandai marker terdekat dari posisi live sebagai *found*, atau membatalkannya
-kalau sudah ditandai. Radius pencarian mengikuti lebar chart
+Tidak perlu mengedit config compositor. Di Hyprland, aplikasi desktop
+mendaftarkan bind **runtime** lewat `hyprctl eval` saat start dan menghapusnya
+saat keluar (tidak menulis file config; bind ditandai `non_consuming` sehingga
+game tetap menerima tombol yang sama):
+
+| Hotkey | Aksi |
+| :--- | :--- |
+| `Alt + Q` | Quick-mark marker terdekat dari posisi live (sama dengan `Q` di dalam aplikasi) |
+| `Alt + M` | Tampilkan / sembunyikan mini-map overlay |
+| `Alt + C` | Nyalakan / matikan click-through overlay |
+
+Bind hanya dipasang kalau kombinasi itu belum dipakai bind lain (mis. milik
+config pengguna); kalau bentrok, bind dilewati dan dilaporkan di panel **HUD
+overlay** (yang juga menampilkan daftar hotkey aktif). Di compositor selain
+Hyprland (atau Windows) bind global ini belum tersedia; `Q` tetap bekerja saat
+jendela aplikasi fokus. Matikan bind global dengan `--no-hotkeys`.
+
+Di dalam jendela aplikasi, tekan **Q** (tanpa Ctrl/Alt/Meta, bukan saat mengetik
+di kolom input) untuk menandai marker terdekat dari posisi live sebagai *found*,
+atau membatalkannya kalau sudah ditandai. Radius pencarian mengikuti lebar chart
 (`quickMarkRadius`: 60–240 px chart), marker terdekat yang dipilih, lalu muncul
 toast singkat berisi nama dan jarak. Shortcut ini bekerja di panel mana pun dan
 tidak mengubah peta aktif.
+
+Cara kerja hotkey global: bind Hyprland menjalankan `curl` (fallback
+`python3`) yang POST ke `http://127.0.0.1:<port-ui>/api/hotkey/<aksi>`; shell
+meneruskannya ke UI lewat server-sent events (`/api/events`) untuk quick-mark,
+atau langsung ke overlay untuk toggle. Event Source tetap tersambung walau
+jendela utama tertutup game, jadi penandaan tetap terjadi saat fokus di game.
 
 ### Ultrawide & multi-monitor
 
@@ -887,6 +910,7 @@ beberapa KB per sesi).
 | Drag border tidak memindahkan overlay di Wayland | Pakai jendela native (helper WebKitGTK/pywebview), bukan `--browser`. Di helper, border/grip memakai drag native GTK; di Hyprland pindah/resize lewat API juga memakai `hyprctl` |
 | Map mini tidak bisa di-pan | Pastikan klik di area peta (bukan strip border 7 px); saat **Click-through** aktif input memang diteruskan ke game |
 | `Q` tidak menandai apa pun | Butuh posisi live (state `LOCKED`/`PAUSED`) dan marker dalam radius; cek toast yang muncul. Tidak aktif saat fokus di kolom input |
+| Hotkey global (`Alt + Q` dll.) tidak jalan | Biasanya bind bentrok dengan bind Hyprland lain — panel **HUD overlay** menampilkan statusnya. Cek `hyprctl binds -j` lalu cari deskripsi "Astral Atlas"; `--no-hotkeys` mematikan bind otomatis |
 | `update_appsample_assets.py` gagal parse | Situs appsample berubah struktur bundle JS; lihat pesan error dan perbarui parser di `scripts/update_appsample_assets.py` (tes: `tests/test_update_assets.py`) |
 | HUD ultrawide tidak terbaca (pillarbox) | Pastikan game berjalan borderless 16:9/16:10/4:3 di tengah; tracker memindai offset pillarbox otomatis |
 | Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |

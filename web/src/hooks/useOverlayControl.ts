@@ -6,12 +6,20 @@ const STOP_URL = "/api/overlay/stop";
 const CLICK_THROUGH_URL = "/api/overlay/click-through";
 const POLL_MS = 2500;
 
+export interface HotkeyBindingInfo {
+  action: string;
+  key: string;
+  registered: boolean;
+  note: string;
+}
+
 export interface OverlayStatus {
   available: boolean;
   running: boolean;
   clickThrough: boolean;
   monitor: string | null;
   error: string | null;
+  hotkeys?: HotkeyBindingInfo[];
 }
 
 export interface OverlayControl {

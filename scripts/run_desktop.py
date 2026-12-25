@@ -22,6 +22,7 @@ import http.server
 import itertools
 import json
 import os
+import queue
 import shutil
 import signal
 import socket
@@ -49,6 +50,13 @@ from tracker.doctor import (  # noqa: E402
     find_webkit_python,
     package_hint,
     run_doctor,
+)
+from tracker.hotkeys import ACTIONS as HOTKEY_ACTIONS  # noqa: E402
+from tracker.hotkeys import (  # noqa: E402
+    QUICK_MARK,
+    TOGGLE_CLICK_THROUGH,
+    TOGGLE_OVERLAY,
+    HotkeyManager,
 )
 from tracker.paths import bundle_root, system_env  # noqa: E402
 
@@ -82,6 +90,39 @@ def is_loopback(address: str | None) -> bool:
     return address in ("127.0.0.1", "::1", "::ffff:127.0.0.1", None)
 
 
+class EventHub:
+    """Fan-out queue for server-sent events to the open UI windows.
+
+    Hotkeys arrive from outside the WebView (``curl`` -> loopback POST), so the
+    shell pushes them to the page over ``GET /api/events``. Each subscriber
+    gets its own bounded queue; a slow client drops events instead of blocking
+    the hotkey handler.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
+
+    def subscribe(self) -> queue.Queue[dict[str, Any]]:
+        subscriber: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=32)
+        with self._lock:
+            self._subscribers.add(subscriber)
+        return subscriber
+
+    def unsubscribe(self, subscriber: queue.Queue[dict[str, Any]]) -> None:
+        with self._lock:
+            self._subscribers.discard(subscriber)
+
+    def publish(self, event: dict[str, Any]) -> None:
+        with self._lock:
+            subscribers = list(self._subscribers)
+        for subscriber in subscribers:
+            try:
+                subscriber.put_nowait(event)
+            except queue.Full:
+                continue
+
+
 class AppServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """Static file server for ``web/dist`` with the control API attached."""
 
@@ -96,11 +137,14 @@ class AppServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         control: TrackerControl,
         tracker_port: int,
         overlay: OverlayController | None = None,
+        hotkeys: HotkeyManager | None = None,
     ) -> None:
         self.root = root
         self.control = control
         self.tracker_port = tracker_port
         self.overlay = overlay
+        self.hotkeys = hotkeys
+        self.events = EventHub()
         super().__init__(address, AppHandler)
 
 
@@ -143,11 +187,17 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         return host in ("127.0.0.1", "localhost", "::1")
 
     def _handle_api(self, route: str, method: str) -> bool:
-        if not route.startswith("/api/tracker") and not route.startswith("/api/overlay"):
+        if (
+            not route.startswith("/api/tracker")
+            and not route.startswith("/api/overlay")
+            and not route.startswith("/api/hotkey")
+        ):
             return False
         if not is_loopback(self.client_address[0]):
             self._json(403, {"error": "control API hanya untuk localhost"})
             return True
+        if route.startswith("/api/hotkey"):
+            return self._handle_hotkey_api(route, method)
         if route.startswith("/api/overlay"):
             return self._handle_overlay_api(route, method)
         control = self.server.control
@@ -182,11 +232,23 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
     def _handle_overlay_api(self, route: str, method: str) -> bool:
         overlay = self.server.overlay
         tail = route[len("/api/overlay") :] or "/status"
+        hotkey_info = (
+            self.server.hotkeys.bindings() if self.server.hotkeys is not None else []
+        )
         if overlay is None:
-            self._json(200, {"available": False, "running": False, "clickThrough": False, "error": None})
+            self._json(
+                200,
+                {
+                    "available": False,
+                    "running": False,
+                    "clickThrough": False,
+                    "error": None,
+                    "hotkeys": hotkey_info,
+                },
+            )
             return True
         if tail == "/status" and method == "GET":
-            self._json(200, overlay.status())
+            self._json(200, {**overlay.status(), "hotkeys": hotkey_info})
             return True
         if tail in ("/start", "/stop", "/click-through") and method == "POST":
             if not self._origin_ok():
@@ -209,6 +271,80 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         self._json(404, {"error": "endpoint tidak dikenal"})
         return True
 
+    def _handle_hotkey_api(self, route: str, method: str) -> bool:
+        tail = route[len("/api/hotkey") :] or "/status"
+        manager = self.server.hotkeys
+        if tail == "/status" and method == "GET":
+            self._json(
+                200,
+                {
+                    "supported": manager is not None,
+                    "bindings": manager.bindings() if manager is not None else [],
+                },
+            )
+            return True
+        action = tail.lstrip("/")
+        if action in HOTKEY_ACTIONS and method == "POST":
+            if not self._origin_ok():
+                self._json(403, {"error": "origin tidak diizinkan"})
+                return True
+            if action == QUICK_MARK:
+                # The main UI owns the marker list and localStorage; it reacts
+                # to the event even while the game has keyboard focus.
+                self.server.events.publish({"type": QUICK_MARK})
+                self._json(200, {"ok": True, "action": action})
+                return True
+            overlay = self.server.overlay
+            if overlay is None:
+                self._json(409, {"ok": False, "error": "overlay belum siap"})
+                return True
+            if action == TOGGLE_CLICK_THROUGH:
+                result = overlay.set_click_through(not overlay.click_through)
+                self._json(200 if result.get("ok") else 500, result)
+                return True
+            if action == TOGGLE_OVERLAY:
+                def toggle() -> None:
+                    if overlay.status().get("running"):
+                        overlay.stop()
+                    else:
+                        overlay.start()
+
+                threading.Thread(target=toggle, daemon=True).start()
+                self._json(202, {"ok": True, "action": action})
+                return True
+        self._json(404, {"error": "endpoint tidak dikenal"})
+        return True
+
+    def _handle_events(self) -> None:
+        """Server-sent events stream consumed by the UI's ``EventSource``."""
+        if not is_loopback(self.client_address[0]):
+            self._json(403, {"error": "control API hanya untuk localhost"})
+            return
+        self.protocol_version = "HTTP/1.1"
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        subscriber = self.server.events.subscribe()
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    event = subscriber.get(timeout=15.0)
+                except queue.Empty:
+                    payload = b": ping\n\n"
+                else:
+                    payload = f"data: {json.dumps(event)}\n\n".encode()
+                self.wfile.write(payload)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.server.events.unsubscribe(subscriber)
+
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > 4096:
@@ -222,6 +358,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
     # -- HTTP verbs --------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         route = urlparse(self.path).path
+        if route == "/api/events":
+            self._handle_events()
+            return
         if self._handle_api(route, "GET"):
             return
         if route == "/app-config.json":
@@ -250,6 +389,7 @@ def serve(
     tracker_port: int,
     ui_port: int = 0,
     overlay: OverlayController | None = None,
+    hotkeys: HotkeyManager | None = None,
 ) -> tuple[AppServer, threading.Thread]:
     server = AppServer(
         ("127.0.0.1", ui_port),
@@ -257,6 +397,7 @@ def serve(
         control=control,
         tracker_port=tracker_port,
         overlay=overlay,
+        hotkeys=hotkeys,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1080,6 +1221,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Let pointer input pass through the overlay to the game",
     )
+    parser.add_argument(
+        "--no-hotkeys",
+        action="store_true",
+        help="Disable the automatic global hotkeys (Hyprland runtime binds)",
+    )
     return parser
 
 
@@ -1136,84 +1282,114 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     overlay.url = url
-    if args.browser:
-        return browser_mode(url, control, server)
+    manager: HotkeyManager | None = None
+    if server is not None and not args.no_hotkeys:
+        # Zero-config global hotkeys: transient Hyprland binds (no user config
+        # edits). They call back into this loopback server.
+        manager = HotkeyManager(port=server.server_address[1])
+        manager.start()
+        server.hotkeys = manager
+    previous_sigterm: Any = None
+    if manager is not None and threading.current_thread() is threading.main_thread():
+        previous_sigterm = signal.getsignal(signal.SIGTERM)
 
-    try:
-        import webview
-
-        has_webview = True
-    except ImportError:
-        has_webview = False
-
-    native_ok = has_webview
-    if native_ok and sys.platform.startswith("linux"):
-        native_ok = ensure_webkit_available()
-
-    if not native_ok:
-        helper = find_webkit_python() if sys.platform.startswith("linux") else None
-        if helper is not None:
-            python, script, detail = helper
-            print(f"jendela  : {detail} via {python}", flush=True)
-            command = window_helper_command(python, script, url)
-            return run_window_helper(
-                command, control, overlay, server, start_overlay=args.overlay
-            )
-        if not has_webview:
-            message = (
-                "error: pywebview belum terpasang.\n"
-                "Jalankan: pip install pywebview\n"
-                f"Atau jalankan ulang dengan --browser untuk membuka {url} di browser."
-            )
-            hint = "pywebview belum terpasang"
-        else:
-            message = (
-                "error: WebKitGTK/PyGObject tidak ditemukan.\n"
-                f"Install: {package_hint('window')}\n"
-                f"Atau jalankan ulang dengan --browser untuk membuka {url} di browser."
-            )
-            hint = "WebKitGTK/PyGObject tidak ditemukan"
-        print(message, file=sys.stderr)
-        notify_failure("Astral Atlas tidak bisa membuka jendela", hint)
-        control.shutdown()
-        if server is not None:
+        def _on_sigterm(_signum: int, _frame: Any) -> None:
+            # GTK/PyGObject swallows KeyboardInterrupt inside its main loop, so
+            # clean up the things shared with the desktop directly and exit.
+            # Without this the transient Hyprland binds outlive the app.
+            if manager is not None:
+                manager.stop()
             with contextlib.suppress(Exception):
-                server.shutdown()
-        return 1
-
-    webview.create_window(
-        APP_TITLE,
-        url,
-        width=1440,
-        height=900,
-        min_size=(980, 640),
-        background_color="#041013",
-    )
-    overlay.attach(webview.create_window, lambda: webview.screens)
-    if args.overlay:
-        def open_overlay() -> None:
-            # Wait for the main window to be shown so the overlay is created
-            # from the GUI thread (pywebview child windows use idle_add).
+                overlay.stop()
             with contextlib.suppress(Exception):
-                webview.windows[0].events.shown.wait(15)
-            overlay.start()
+                control.shutdown()
+            os._exit(0)
 
-        threading.Thread(target=open_overlay, daemon=True).start()
+        signal.signal(signal.SIGTERM, _on_sigterm)
     try:
-        # private_mode=False + a stable storage directory is what makes the
-        # "found" marks, the active chart and the dot offsets survive a
-        # restart: pywebview's default private mode disables localStorage.
-        webview.start(private_mode=False, storage_path=str(default_storage_path()))
-    except Exception as exc:  # noqa: BLE001 - surface a useful hint
-        print(f"error: jendela aplikasi gagal dibuka: {exc}", file=sys.stderr)
-        return 1
+        if args.browser:
+            return browser_mode(url, control, server)
+
+        try:
+            import webview
+
+            has_webview = True
+        except ImportError:
+            has_webview = False
+
+        native_ok = has_webview
+        if native_ok and sys.platform.startswith("linux"):
+            native_ok = ensure_webkit_available()
+
+        if not native_ok:
+            helper = find_webkit_python() if sys.platform.startswith("linux") else None
+            if helper is not None:
+                python, script, detail = helper
+                print(f"jendela  : {detail} via {python}", flush=True)
+                command = window_helper_command(python, script, url)
+                return run_window_helper(
+                    command, control, overlay, server, start_overlay=args.overlay
+                )
+            if not has_webview:
+                message = (
+                    "error: pywebview belum terpasang.\n"
+                    "Jalankan: pip install pywebview\n"
+                    f"Atau jalankan ulang dengan --browser untuk membuka {url} di browser."
+                )
+                hint = "pywebview belum terpasang"
+            else:
+                message = (
+                    "error: WebKitGTK/PyGObject tidak ditemukan.\n"
+                    f"Install: {package_hint('window')}\n"
+                    f"Atau jalankan ulang dengan --browser untuk membuka {url} di browser."
+                )
+                hint = "WebKitGTK/PyGObject tidak ditemukan"
+            print(message, file=sys.stderr)
+            notify_failure("Astral Atlas tidak bisa membuka jendela", hint)
+            control.shutdown()
+            if server is not None:
+                with contextlib.suppress(Exception):
+                    server.shutdown()
+            return 1
+
+        webview.create_window(
+            APP_TITLE,
+            url,
+            width=1440,
+            height=900,
+            min_size=(980, 640),
+            background_color="#041013",
+        )
+        overlay.attach(webview.create_window, lambda: webview.screens)
+        if args.overlay:
+            def open_overlay() -> None:
+                # Wait for the main window to be shown so the overlay is created
+                # from the GUI thread (pywebview child windows use idle_add).
+                with contextlib.suppress(Exception):
+                    webview.windows[0].events.shown.wait(15)
+                overlay.start()
+
+            threading.Thread(target=open_overlay, daemon=True).start()
+        try:
+            # private_mode=False + a stable storage directory is what makes the
+            # "found" marks, the active chart and the dot offsets survive a
+            # restart: pywebview's default private mode disables localStorage.
+            webview.start(private_mode=False, storage_path=str(default_storage_path()))
+        except Exception as exc:  # noqa: BLE001 - surface a useful hint
+            print(f"error: jendela aplikasi gagal dibuka: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            overlay.stop()
+            control.shutdown()
+            if not args.dev and server is not None:
+                with contextlib.suppress(Exception):
+                    server.shutdown()
+        return 0
     finally:
-        overlay.stop()
-        control.shutdown()
-        if not args.dev and server is not None:
-            with contextlib.suppress(Exception):
-                server.shutdown()
-    return 0
+        if manager is not None:
+            manager.stop()
+        if previous_sigterm is not None:
+            signal.signal(signal.SIGTERM, previous_sigterm)
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 const STORAGE_KEY = "wuwa.collected.v1";
 
@@ -46,6 +46,17 @@ export function useCollected(): CollectedStore {
     const next = new Set<string>();
     writeCollected(next);
     setCollected(next);
+  }, []);
+
+  // Keep the main window and the mini-map overlay in sync: marking a marker in
+  // one window updates the dimmed icon in the other via the storage event.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== STORAGE_KEY) return;
+      setCollected(readCollected());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   return { collected, toggle, clear };

@@ -178,7 +178,11 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
   melebar dan `CtcReader` memindai offset horizontal saat x=0 tidak yakin.
 - **FR-27:** Hotkey quick-mark `Q`: menandai/membatalkan marker terdekat dari
   posisi live (radius mengikuti lebar chart) dengan toast singkat; diabaikan
-  saat mengetik di input.
+  saat mengetik di input. Di Hyprland hotkey global terdaftar otomatis tanpa
+  edit config (`Alt + Q` quick-mark, `Alt + M` toggle overlay, `Alt + C` toggle
+  click-through) lewat bind runtime non-consuming yang dibersihkan saat keluar;
+  callback loopback memakai SSE `/api/events`. Bind yang bentrok dilewati dan
+  dilaporkan di panel overlay; `--no-hotkeys` mematikannya.
 - **FR-28:** Alur update aset: `scripts/update_appsample_assets.py` mengunduh
   metadata appsample dari sumber publik (marker bundle + mirror, markerNames,
   bundle JS situs untuk config peta, nama region, kategori marker) dan bisa

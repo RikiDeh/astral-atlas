@@ -7,6 +7,7 @@ import { TelemetryPanel } from "./components/TelemetryPanel";
 import { TopBar } from "./components/TopBar";
 import { stateLabel } from "./components/StatusBadge";
 import { useCollected } from "./hooks/useCollected";
+import { useDesktopEvents } from "./hooks/useDesktopEvents";
 import { useOverlayControl } from "./hooks/useOverlayControl";
 import { useTrackerControl } from "./hooks/useTrackerControl";
 import { useTrackerSocket } from "./hooks/useTrackerSocket";
@@ -431,10 +432,31 @@ function AtlasApp() {
     setSelectedId(id);
   }, []);
 
-  // Quick-mark hotkey (Q): mark the nearest marker to the live dot as found,
-  // or unmark it. Works from any panel; skips typing in inputs and modifier
-  // combinations. The radius scales with the chart width so it feels the same
-  // on every map.
+  // Quick-mark: mark the nearest marker to the live dot as found, or unmark
+  // it. Reachable from the in-app ``Q`` key while the window is focused and
+  // from the global hotkey (desktop shell event) even while the game has
+  // keyboard focus. The radius scales with the chart width so it feels the
+  // same on every map.
+  const quickMark = useCallback(() => {
+    if (!activeRegion) return;
+    const point = matchOnMap(activeRegion, payload);
+    if (!point) {
+      setQuickMarkNotice("Quick-mark: no live fix to mark yet.");
+      return;
+    }
+    const hit = nearestMarker(markers, point, quickMarkRadius(activeRegion.width));
+    if (!hit) {
+      setQuickMarkNotice("Quick-mark: no marker within reach of the live fix.");
+      return;
+    }
+    const wasCollected = collected.has(hit.marker.id);
+    toggle(hit.marker.id);
+    setSelectedId(hit.marker.id);
+    setQuickMarkNotice(
+      `${wasCollected ? "Unmarked" : "Marked"} ${hit.marker.name} (${Math.round(hit.distance)} px away).`,
+    );
+  }, [activeRegion, payload, markers, collected, toggle]);
+
   useEffect(() => {
     const onQuickMark = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "q" || event.repeat) return;
@@ -448,27 +470,21 @@ function AtlasApp() {
       ) {
         return;
       }
-      if (!activeRegion) return;
-      const point = matchOnMap(activeRegion, payload);
-      if (!point) {
-        setQuickMarkNotice("Quick-mark: no live fix to mark yet.");
-        return;
-      }
-      const hit = nearestMarker(markers, point, quickMarkRadius(activeRegion.width));
-      if (!hit) {
-        setQuickMarkNotice("Quick-mark: no marker within reach of the live fix.");
-        return;
-      }
-      const wasCollected = collected.has(hit.marker.id);
-      toggle(hit.marker.id);
-      setSelectedId(hit.marker.id);
-      setQuickMarkNotice(
-        `${wasCollected ? "Unmarked" : "Marked"} ${hit.marker.name} (${Math.round(hit.distance)} px away).`,
-      );
+      quickMark();
     };
     window.addEventListener("keydown", onQuickMark);
     return () => window.removeEventListener("keydown", onQuickMark);
-  }, [activeRegion, payload, markers, collected, toggle]);
+  }, [quickMark]);
+
+  // Global hotkey from the desktop shell (zero-config Hyprland runtime bind).
+  useDesktopEvents(
+    useCallback(
+      (event) => {
+        if (event.type === "quick-mark") quickMark();
+      },
+      [quickMark],
+    ),
+  );
 
   // The quick-mark toast fades after a few seconds; the aria-live region
   // already announces the result to screen readers.

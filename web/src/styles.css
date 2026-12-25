@@ -2907,6 +2907,16 @@ time {
   color: var(--muted);
 }
 
+.overlay-control__hotkeys {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
 .overlay-control__actions {
   display: flex;
   align-items: stretch;

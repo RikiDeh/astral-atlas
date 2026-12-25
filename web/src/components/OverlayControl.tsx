@@ -14,6 +14,7 @@ export function OverlayControl({ control }: OverlayControlProps) {
   const running = status?.running ?? false;
   const clickThrough = status?.clickThrough ?? false;
   const monitor = status?.monitor;
+  const hotkeys = (status?.hotkeys ?? []).filter((hotkey) => hotkey.registered);
   return (
     <div className="overlay-control" aria-label="HUD overlay">
       <div className="overlay-control__head">
@@ -32,6 +33,12 @@ export function OverlayControl({ control }: OverlayControlProps) {
               : "Drag the mini-map to move it; click-through passes input to the game."
             : "Small always-on-top mini-map with your live position and nearby markers.")}
       </p>
+      {hotkeys.length > 0 ? (
+        <p className="overlay-control__hotkeys">
+          Global hotkey:{" "}
+          {hotkeys.map((hotkey) => `${hotkey.key} ${hotkey.action.replace(/-/g, " ")}`).join(" · ")}
+        </p>
+      ) : null}
       <div className="overlay-control__actions">
         <button
           type="button"

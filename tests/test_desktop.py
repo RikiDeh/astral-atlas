@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import queue
+import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -479,6 +482,7 @@ def test_overlay_endpoints_work_without_controller(desktop_script, tmp_path) -> 
             "running": False,
             "clickThrough": False,
             "error": None,
+            "hotkeys": [],
         }
     finally:
         control.shutdown()
@@ -841,3 +845,126 @@ def test_helper_channel_reports_timeout_and_exit(desktop_script) -> None:
         channel.close()
     finally:
         process.wait(timeout=5)
+
+
+class _FakeHotkeys:
+    def __init__(self) -> None:
+        self._bindings = [
+            {"action": "quick-mark", "key": "ALT + Q", "registered": True, "note": ""}
+        ]
+
+    def bindings(self) -> list[dict[str, object]]:
+        return list(self._bindings)
+
+
+def test_event_hub_fans_out_to_every_subscriber(desktop_script) -> None:
+    hub = desktop_script.EventHub()
+    first = hub.subscribe()
+    second = hub.subscribe()
+    hub.publish({"type": "quick-mark"})
+    assert first.get_nowait() == {"type": "quick-mark"}
+    assert second.get_nowait() == {"type": "quick-mark"}
+    hub.unsubscribe(first)
+    hub.publish({"type": "second"})
+    assert second.get_nowait() == {"type": "second"}
+    with pytest.raises(queue.Empty):
+        first.get_nowait()
+
+
+def test_hotkey_endpoint_publishes_quick_mark_over_sse(desktop_script, tmp_path) -> None:
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    server, _thread = desktop_script.serve(tmp_path, control, 8765, ui_port=_free_port())
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        stream = socket.create_connection(("127.0.0.1", port), timeout=3)
+        stream.settimeout(3)
+        stream.sendall(
+            b"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n"
+        )
+        buffered = b""
+        while b": connected" not in buffered:
+            buffered += stream.recv(4096)
+
+        request = urllib.request.Request(
+            base + "/api/hotkey/quick-mark", method="POST", data=b""
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert json.loads(response.read()) == {"ok": True, "action": "quick-mark"}
+
+        while b"data:" not in buffered:
+            buffered += stream.recv(4096)
+        stream.close()
+        lines = [line for line in buffered.decode().splitlines() if line.startswith("data:")]
+        assert json.loads(lines[-1][len("data:") :]) == {"type": "quick-mark"}
+    finally:
+        control.shutdown()
+        server.shutdown()
+
+
+def test_hotkey_status_and_overlay_actions(desktop_script, tmp_path) -> None:
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    overlay = desktop_script.OverlayController(
+        url="http://127.0.0.1:1/",
+        screens_provider=lambda: [_FakeScreen(0, 0, 1920, 1080)],
+        pin=lambda title: True,
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    overlay.attach(lambda *a, **k: _FakeOverlayWindow(*a, **k))
+    overlay._target_rect = lambda: (None, None)  # type: ignore[method-assign]
+    manager = _FakeHotkeys()
+    server, _thread = desktop_script.serve(
+        tmp_path, control, 8765, ui_port=_free_port(), overlay=overlay, hotkeys=manager
+    )
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with urllib.request.urlopen(base + "/api/hotkey/status", timeout=3) as response:
+            data = json.loads(response.read())
+        assert data == {
+            "supported": True,
+            "bindings": [
+                {"action": "quick-mark", "key": "ALT + Q", "registered": True, "note": ""}
+            ],
+        }
+
+        with urllib.request.urlopen(base + "/api/overlay/status", timeout=3) as response:
+            assert json.loads(response.read())["hotkeys"] == manager.bindings()
+
+        request = urllib.request.Request(
+            base + "/api/overlay/start", method="POST", data=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert json.loads(response.read())["running"] is True
+
+        request = urllib.request.Request(
+            base + "/api/hotkey/toggle-click-through", method="POST", data=b""
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            data = json.loads(response.read())
+        assert data["ok"] is True
+        assert data["clickThrough"] is True
+        assert overlay.status()["clickThrough"] is True
+
+        request = urllib.request.Request(
+            base + "/api/hotkey/toggle-overlay", method="POST", data=b""
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert response.status == 202
+        deadline = time.monotonic() + 3
+        while overlay.status()["running"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert overlay.status()["running"] is False
+
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(
+                urllib.request.Request(base + "/api/hotkey/nope", method="POST", data=b""),
+                timeout=3,
+            )
+        assert caught.value.code == 404
+    finally:
+        control.shutdown()
+        server.shutdown()
