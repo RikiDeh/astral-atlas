@@ -686,6 +686,31 @@ Catatan:
 - API loopback: `GET /api/overlay/status`, `POST /api/overlay/start|stop|click-through`
   (hanya `127.0.0.1`, POST menolak origin asing).
 
+#### Simulasi overlay tanpa game
+
+Untuk menguji mini-map tanpa membuka game, ada simulator yang mempublikasikan
+payload tracker palsu (koordinat asli dari manifest chart) lewat WebSocket dan
+sekaligus menyajikan `web/dist`:
+
+```bash
+.venv/bin/python scripts/simulate_tracker.py                 # loop semua chart
+.venv/bin/python scripts/simulate_tracker.py --check         # cetak resolusi saja
+.venv/bin/python scripts/simulate_tracker.py --regions main,rinascita,mengzhou
+```
+
+Buka `http://127.0.0.1:17500/?overlay=1` di browser (atau `?overlay=1` di
+jendela aplikasi yang memakai port WS simulator) untuk melihat mini-map
+berpindah chart mengikuti pemain: Huanglong → Rinascita → Mengzhou →
+Septimont → Beohr → Riccioli → Roya → Sanguis → kembali ke Huanglong, lalu
+sub-world. `--dwell` mengatur lama tiap titik, `--no-loop` berhenti setelah
+satu putaran, `--port`/`--ui-port` mengganti port.
+
+Catatan resolusi: tracker memilih *overworld* lebih dulu bila koordinat HUD
+berada di area yang tumpang tindih. Karena itu sub-world yang koordinatnya
+beririsan dengan peta utama (mis. Tethys' Deep, Avinoleum, Dimmr, Simulacrum)
+masih tampil di chart overworld-nya dan alternatifnya tersimpan di
+`payload.matches`; `--frame` di tracker dipakai untuk mem-pin scene sub-map.
+
 ### Hotkey global & quick-mark
 
 **Target produk:** hotkey global yang sama jalan di Windows, X11, dan Wayland
