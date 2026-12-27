@@ -670,6 +670,9 @@ di aplikasi desktop). Isi overlay (`?overlay=1`):
 - **Navigasi**: drag di area peta = pan peta; tombol `+`/`−` untuk zoom;
   **Following** berhenti ±6 detik setelah pan/zoom manual lalu kembali
   mengikuti pemain (atau tekan **Follow** untuk langsung kembali).
+- **Mark found dari mini-map**: klik ikon marker di mini-map untuk
+  menandai/membatalkan *found*; statusnya sama dengan peta utama. Marker found
+  digambar redup dengan badge centang mint.
 - **Border pindah & resize**: strip tipis di keempat tepi mini-map adalah
   pegangan untuk memindahkan jendela; grip di sudut kanan-bawah untuk resize
   (minimum 220×160). Saat **click-through** aktif, drag di mana saja pada
@@ -815,9 +818,13 @@ python scripts/build_web_regions.py --all
 `x`/`y` memakai piksel chart asli (origin kiri-atas). Kategori menjadi chip
 filter otomatis; ikon diambil dari `/icons/<nama>.png` (aset Kuro, git-ignored)
 dengan fallback sprite kategori. Status "found" disimpan di `localStorage`
-browser, bukan di server. Panel marker mendukung pencarian, filter kategori,
-filter "Hide found", tombol "Show on map", "Mark as found", dan "Clear found
-marks".
+browser, bukan di server. Jendela utama dan overlay mini-map berbagi storage
+WebKit yang sama dan sama-sama mendengarkan event `storage`, jadi menandai
+*Mark as found* di peta utama langsung mengubah ikon di mini-map, dan klik
+marker di mini-map juga mengubah status di peta utama. Marker found tampil
+redup dengan badge centang mint, dan bisa dibatalkan dengan klik lagi. Panel
+marker mendukung pencarian, filter kategori, filter "Hide found", tombol
+"Show on map", "Mark as found", dan "Clear found marks".
 
 ### Perilaku UI
 

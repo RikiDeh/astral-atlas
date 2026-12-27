@@ -271,7 +271,11 @@ python scripts/build_web_regions.py --all
 
 Format marker: array of `{ "id", "name", "category", "group", "type", "x", "y", "description", "icon" }`
 dengan `x`/`y` dalam piksel chart asli (origin kiri-atas). Status collected
-disimpan di browser (`localStorage`), tidak dikirim ke tracker.
+disimpan di browser (`localStorage`), tidak dikirim ke tracker, dan
+disinkronkan langsung antara jendela peta utama dan overlay mini-map: keduanya
+membaca/menulis storage yang sama dan mendengarkan event `storage`. Marker yang
+sudah *found* tampil redup dengan badge centang mint di kedua peta, dan bisa
+di-toggle balik.
 
 Tile chart disimpan sebagai WebP (`/tiles/<slug>/{z}/{x}/{y}.webp`) supaya
 ukuran katalog 15 peta turun dari ~438 MB (PNG) ke ~98 MB. Pakai
