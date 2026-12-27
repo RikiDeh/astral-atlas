@@ -33,7 +33,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -51,12 +51,13 @@ from tracker.doctor import (  # noqa: E402
     package_hint,
     run_doctor,
 )
-from tracker.hotkeys import ACTIONS as HOTKEY_ACTIONS  # noqa: E402
+from tracker.hotkeys import DEFAULT_KEYS as DEFAULT_HOTKEY_KEYS  # noqa: E402
 from tracker.hotkeys import (  # noqa: E402
     QUICK_MARK,
     TOGGLE_CLICK_THROUGH,
     TOGGLE_OVERLAY,
     HotkeyManager,
+    parse_spec,
 )
 from tracker.paths import bundle_root, system_env  # noqa: E402
 
@@ -88,6 +89,43 @@ def find_free_port(preferred: int = 0) -> int:
 
 def is_loopback(address: str | None) -> bool:
     return address in ("127.0.0.1", "::1", "::ffff:127.0.0.1", None)
+
+
+def empty_hotkey_status() -> dict[str, Any]:
+    return {
+        "available": False,
+        "backend": "none",
+        "keys": dict(DEFAULT_HOTKEY_KEYS),
+        "bindings": [],
+        "notes": ["global hotkeys disabled"],
+    }
+
+
+def dispatch_hotkey(server: AppServer, action: str) -> tuple[int, dict[str, Any]]:
+    """Run one hotkey action (used by loopback endpoints and in-process backends)."""
+    if action not in (QUICK_MARK, TOGGLE_OVERLAY, TOGGLE_CLICK_THROUGH):
+        return 404, {"error": "endpoint tidak dikenal"}
+    if action == QUICK_MARK:
+        # The main UI owns the marker list and localStorage; it reacts to the
+        # event even while the game has keyboard focus.
+        server.events.publish({"type": QUICK_MARK})
+        return 200, {"ok": True, "action": action}
+    overlay = server.overlay
+    if overlay is None:
+        return 409, {"ok": False, "error": "overlay belum siap"}
+    if action == TOGGLE_CLICK_THROUGH:
+        result = overlay.set_click_through(not overlay.click_through)
+        return (200 if result.get("ok") else 500), result
+    if action == TOGGLE_OVERLAY:
+        def toggle() -> None:
+            if overlay.status().get("running"):
+                overlay.stop()
+            else:
+                overlay.start()
+
+        threading.Thread(target=toggle, daemon=True).start()
+        return 202, {"ok": True, "action": action}
+    return 404, {"error": "endpoint tidak dikenal"}
 
 
 class EventHub:
@@ -232,8 +270,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
     def _handle_overlay_api(self, route: str, method: str) -> bool:
         overlay = self.server.overlay
         tail = route[len("/api/overlay") :] or "/status"
-        hotkey_info = (
-            self.server.hotkeys.bindings() if self.server.hotkeys is not None else []
+        hotkey_status = (
+            self.server.hotkeys.status()
+            if self.server.hotkeys is not None
+            else empty_hotkey_status()
         )
         if overlay is None:
             self._json(
@@ -243,14 +283,14 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                     "running": False,
                     "clickThrough": False,
                     "error": None,
-                    "hotkeys": hotkey_info,
+                    "hotkey": hotkey_status,
                 },
             )
             return True
         if tail == "/status" and method == "GET":
-            self._json(200, {**overlay.status(), "hotkeys": hotkey_info})
+            self._json(200, {**overlay.status(), "hotkey": hotkey_status})
             return True
-        if tail in ("/start", "/stop", "/click-through") and method == "POST":
+        if tail in ("/start", "/stop", "/click-through", "/opacity") and method == "POST":
             if not self._origin_ok():
                 self._json(403, {"error": "origin tidak diizinkan"})
                 return True
@@ -261,6 +301,15 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 return True
             if tail == "/stop":
                 self._json(200, overlay.stop())
+                return True
+            if tail == "/opacity":
+                try:
+                    value = float(body["opacity"])
+                except (KeyError, TypeError, ValueError):
+                    self._json(400, {"error": "opacity (0.2..1.0) diperlukan"})
+                    return True
+                result = overlay.set_opacity(value)
+                self._json(200 if result.get("ok") else 500, result)
                 return True
             if "clickThrough" not in body:
                 self._json(400, {"error": "clickThrough (boolean) diperlukan"})
@@ -277,41 +326,33 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if tail == "/status" and method == "GET":
             self._json(
                 200,
-                {
-                    "supported": manager is not None,
-                    "bindings": manager.bindings() if manager is not None else [],
-                },
+                manager.status() if manager is not None else empty_hotkey_status(),
             )
             return True
-        action = tail.lstrip("/")
-        if action in HOTKEY_ACTIONS and method == "POST":
+        if tail == "/keys" and method == "POST":
             if not self._origin_ok():
                 self._json(403, {"error": "origin tidak diizinkan"})
                 return True
-            if action == QUICK_MARK:
-                # The main UI owns the marker list and localStorage; it reacts
-                # to the event even while the game has keyboard focus.
-                self.server.events.publish({"type": QUICK_MARK})
-                self._json(200, {"ok": True, "action": action})
+            if manager is None:
+                self._json(409, {"ok": False, "error": "hotkey dinonaktifkan"})
                 return True
-            overlay = self.server.overlay
-            if overlay is None:
-                self._json(409, {"ok": False, "error": "overlay belum siap"})
+            request = self._read_json_body().get("keys")
+            updated = merge_hotkey_keys(manager.keys, request)
+            if updated is None:
+                self._json(400, {"error": "format hotkey tidak valid (contoh: ALT + Q)"})
                 return True
-            if action == TOGGLE_CLICK_THROUGH:
-                result = overlay.set_click_through(not overlay.click_through)
-                self._json(200 if result.get("ok") else 500, result)
+            save_hotkey_keys(updated)
+            status = manager.set_keys(updated)
+            self._json(200, {"ok": True, **status})
+            return True
+        action = tail.lstrip("/")
+        if method == "POST" and action in (QUICK_MARK, TOGGLE_OVERLAY, TOGGLE_CLICK_THROUGH):
+            if not self._origin_ok():
+                self._json(403, {"error": "origin tidak diizinkan"})
                 return True
-            if action == TOGGLE_OVERLAY:
-                def toggle() -> None:
-                    if overlay.status().get("running"):
-                        overlay.stop()
-                    else:
-                        overlay.start()
-
-                threading.Thread(target=toggle, daemon=True).start()
-                self._json(202, {"ok": True, "action": action})
-                return True
+            code, payload = dispatch_hotkey(self.server, action)
+            self._json(code, payload)
+            return True
         self._json(404, {"error": "endpoint tidak dikenal"})
         return True
 
@@ -428,6 +469,90 @@ def default_storage_path() -> Path:
         return Path.home() / "Library" / "Application Support" / "AstralAtlas"
     base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     return base / "astral-atlas"
+
+
+def app_settings_path() -> Path:
+    return default_storage_path() / "settings.json"
+
+
+def read_app_settings(path: Path | None = None) -> dict[str, Any]:
+    target = path or app_settings_path()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_app_settings(settings: dict[str, Any], path: Path | None = None) -> bool:
+    target = path or app_settings_path()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_suffix(".tmp")
+        temp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        os.replace(temp, target)
+    except OSError:
+        return False
+    return True
+
+
+def merge_hotkey_keys(
+    base: Mapping[str, str], update: object
+) -> dict[str, str] | None:
+    """Validate a partial/full hotkey keymap; ``None`` means invalid."""
+    if not isinstance(update, dict):
+        return None
+    merged = {action: base.get(action, spec) for action, spec in DEFAULT_HOTKEY_KEYS.items()}
+    for action, spec in update.items():
+        if action not in DEFAULT_HOTKEY_KEYS or not isinstance(spec, str):
+            return None
+        if parse_spec(spec) is None:
+            return None
+        merged[action] = spec.strip()
+    return merged
+
+
+def load_hotkey_keys(path: Path | None = None) -> dict[str, str]:
+    settings = read_app_settings(path)
+    stored = settings.get("hotkeys")
+    return merge_hotkey_keys(DEFAULT_HOTKEY_KEYS, stored) or dict(DEFAULT_HOTKEY_KEYS)
+
+
+def save_hotkey_keys(keys: Mapping[str, str], path: Path | None = None) -> bool:
+    settings = read_app_settings(path)
+    settings["hotkeys"] = dict(keys)
+    return write_app_settings(settings, path)
+
+
+def load_overlay_prefs(path: Path | None = None) -> dict[str, Any]:
+    """Saved overlay geometry/opacity (so corner resize and moves survive restart)."""
+    defaults: dict[str, Any] = {
+        "width": overlay_helpers.OVERLAY_WIDTH,
+        "height": overlay_helpers.OVERLAY_HEIGHT,
+        "opacity": 1.0,
+        "offset_x": 0,
+        "offset_y": 0,
+    }
+    saved = read_app_settings(path).get("overlay")
+    if not isinstance(saved, dict):
+        return defaults
+    with contextlib.suppress(TypeError, ValueError):
+        width = int(saved.get("width", defaults["width"]))
+        height = int(saved.get("height", defaults["height"]))
+        defaults["width"] = max(220, min(2400, width))
+        defaults["height"] = max(160, min(2400, height))
+    with contextlib.suppress(TypeError, ValueError):
+        defaults["opacity"] = max(0.2, min(1.0, float(saved.get("opacity", 1.0))))
+    with contextlib.suppress(TypeError, ValueError):
+        defaults["offset_x"] = max(-10000, min(10000, int(saved.get("offset_x", 0))))
+        defaults["offset_y"] = max(-10000, min(10000, int(saved.get("offset_y", 0))))
+    return defaults
+
+
+def save_overlay_prefs(prefs: dict[str, Any], path: Path | None = None) -> bool:
+    settings = read_app_settings(path)
+    settings["overlay"] = dict(prefs)
+    return write_app_settings(settings, path)
 
 
 def notify_failure(summary: str, body: str) -> None:
@@ -648,6 +773,7 @@ class HelperOverlayWindow:
         x: int = 0,
         y: int = 0,
         click_through: bool = False,
+        opacity: float = 1.0,
     ) -> None:
         self.channel = channel
         self.title = title
@@ -660,6 +786,7 @@ class HelperOverlayWindow:
         self.destroyed = False
         self.events = _HelperEvents()
         self.pass_through_applied = False
+        self.opacity = opacity
         response = channel.request(
             {
                 "cmd": "overlay-start",
@@ -670,6 +797,7 @@ class HelperOverlayWindow:
                 "x": x,
                 "y": y,
                 "clickThrough": click_through,
+                "opacity": opacity,
             }
         )
         if response is None or not response.get("ok"):
@@ -714,6 +842,15 @@ class HelperOverlayWindow:
             return False
         self.pass_through_applied = bool(response.get("passThrough"))
         return self.pass_through_applied
+
+    def set_opacity(self, opacity: float) -> bool:
+        response = self.channel.request(
+            {"cmd": "overlay-opacity", "opacity": float(opacity)}
+        )
+        if response is None:
+            return False
+        self.opacity = float(response.get("opacity", self.opacity))
+        return bool(response.get("applied"))
 
     def destroy(self) -> None:
         if self.destroyed:
@@ -812,6 +949,7 @@ def run_window_helper(
                 x=int(options.get("x", 0)),
                 y=int(options.get("y", 0)),
                 click_through=overlay.click_through,
+                opacity=overlay.opacity,
             )
 
         # The helper page talks to the shell over WebKit's script message
@@ -906,14 +1044,23 @@ class OverlayController:
         place: Callable[..., bool] | None = None,
         configure: Callable[..., bool] | None = None,
         pass_through: Callable[[Any, bool], bool] | None = None,
+        set_opacity: Callable[[Any, float], bool] | None = None,
+        opacity: float = 1.0,
+        offset: tuple[int, int] = (0, 0),
+        persist: Callable[[dict[str, Any]], None] | None = None,
         settle_seconds: float = 2.5,
     ) -> None:
         self.url = url
         self.title = title
-        self.width = width
-        self.height = height
+        self.width = int(width)
+        self.height = int(height)
         self.monitor = monitor
         self.click_through = bool(click_through)
+        self.click_through_applied = False
+        self.opacity = max(0.2, min(1.0, float(opacity)))
+        self.offset_x = int(offset[0])
+        self.offset_y = int(offset[1])
+        self._persist = persist
         self.settle_seconds = settle_seconds
         self._screens_provider = screens_provider
         self._window_factory = window_factory
@@ -928,6 +1075,7 @@ class OverlayController:
         else:
             self._configure = None
         self._pass_through = pass_through or overlay_helpers.pass_through
+        self._set_opacity = set_opacity or overlay_helpers.set_opacity
         self._window: Any | None = None
         self._error: str | None = None
         self._placed_monitor: str | None = None
@@ -977,6 +1125,8 @@ class OverlayController:
             x, y, screen = overlay_helpers.resolve_overlay_bounds(
                 self._screens(), rect, self.width, self.height
             )
+            x += self.offset_x
+            y += self.offset_y
             options: dict[str, Any] = {
                 "width": self.width,
                 "height": self.height,
@@ -1044,7 +1194,9 @@ class OverlayController:
                 with contextlib.suppress(Exception):
                     window.move(x, y)
             if self.click_through:
-                self._apply_click_through(True)
+                self.click_through_applied = self._apply_click_through(True)
+            if self.opacity < 1.0:
+                self._apply_opacity(self.opacity)
             return {"ok": True, **self.status()}
 
     def stop(self) -> dict[str, Any]:
@@ -1075,12 +1227,54 @@ class OverlayController:
         except Exception:  # noqa: BLE001 - best effort per platform
             return False
 
+    def _apply_opacity(self, value: float) -> bool:
+        window = self._window
+        if window is None:
+            return False
+        direct = getattr(window, "set_opacity", None)
+        if callable(direct):
+            try:
+                return bool(direct(value))
+            except Exception:  # noqa: BLE001 - helper may have exited
+                return False
+        native = getattr(window, "native", None)
+        try:
+            return bool(self._set_opacity(native, value))
+        except Exception:  # noqa: BLE001 - best effort per platform
+            return False
+
+    def _save(self) -> None:
+        if self._persist is None:
+            return
+        with contextlib.suppress(Exception):
+            self._persist(
+                {
+                    "width": self.width,
+                    "height": self.height,
+                    "opacity": self.opacity,
+                    "offset_x": self.offset_x,
+                    "offset_y": self.offset_y,
+                }
+            )
+
     def set_click_through(self, enabled: bool) -> dict[str, Any]:
         with self._lock:
             self.click_through = bool(enabled)
             applied = self._apply_click_through(self.click_through)
+            self.click_through_applied = applied
             return {
                 "ok": self._window is None or applied or not self.click_through,
+                **self.status(),
+                "applied": applied,
+            }
+
+    def set_opacity(self, opacity: float) -> dict[str, Any]:
+        with self._lock:
+            self.opacity = max(0.2, min(1.0, float(opacity)))
+            applied = self._apply_opacity(self.opacity) if self._window is not None else False
+            self._save()
+            return {
+                "ok": self._window is None or applied,
                 **self.status(),
                 "applied": applied,
             }
@@ -1103,6 +1297,9 @@ class OverlayController:
                 y = int(getattr(window, "y", 0) or 0) + int(dy)
                 with contextlib.suppress(Exception):
                     window.move(x, y)
+            self.offset_x += int(dx)
+            self.offset_y += int(dy)
+            self._save()
             return {"ok": True}
 
     def border_resize(self, width: int, height: int) -> dict[str, Any]:
@@ -1126,6 +1323,9 @@ class OverlayController:
                 else:
                     with contextlib.suppress(Exception):
                         window.resize(width, height)
+            self.width = width
+            self.height = height
+            self._save()
             return {"ok": True, "width": width, "height": height}
 
     def status(self) -> dict[str, Any]:
@@ -1135,6 +1335,8 @@ class OverlayController:
             "available": self._window_factory is not None,
             "running": running,
             "clickThrough": self.click_through if running else False,
+            "clickThroughApplied": self.click_through_applied if running else False,
+            "opacity": self.opacity,
             "monitor": self._placed_monitor,
             "error": self._error,
         }
@@ -1224,7 +1426,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-hotkeys",
         action="store_true",
-        help="Disable the automatic global hotkeys (Hyprland runtime binds)",
+        help="Disable all global hotkey backends (in-app hotkeys still work)",
     )
     return parser
 
@@ -1240,9 +1442,15 @@ def main(argv: list[str] | None = None) -> int:
         output=args.output,
         game_class=args.game_class,
     )
+    overlay_prefs = load_overlay_prefs()
     overlay = OverlayController(
         monitor=args.overlay_monitor,
         click_through=args.overlay_click_through,
+        width=overlay_prefs["width"],
+        height=overlay_prefs["height"],
+        opacity=overlay_prefs["opacity"],
+        offset=(overlay_prefs["offset_x"], overlay_prefs["offset_y"]),
+        persist=save_overlay_prefs,
     )
     server: AppServer | None = None
 
@@ -1284,9 +1492,16 @@ def main(argv: list[str] | None = None) -> int:
     overlay.url = url
     manager: HotkeyManager | None = None
     if server is not None and not args.no_hotkeys:
-        # Zero-config global hotkeys: transient Hyprland binds (no user config
-        # edits). They call back into this loopback server.
-        manager = HotkeyManager(port=server.server_address[1])
+        # Zero-config global hotkeys: evdev/XRecord/Raw Input/portal/Hyprland
+        # are picked automatically; no user config edits.
+        def hotkey_trigger(action: str) -> None:
+            dispatch_hotkey(server, action)
+
+        manager = HotkeyManager(
+            port=server.server_address[1],
+            keys=load_hotkey_keys(),
+            trigger=hotkey_trigger,
+        )
         manager.start()
         server.hotkeys = manager
     previous_sigterm: Any = None

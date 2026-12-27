@@ -41,10 +41,10 @@ jalur tertentu; **target** = sudah dirancang tapi belum ada kodenya;
 
 | Platform | Capture | Hotkey global | Overlay (posisi/pin/click-through) | Deteksi jendela & monitor game | Paket/rilis | Status uji |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Windows 10/11** | `bettercam` (DXGI), fallback `mss` (**ada**, unit test) | **target:** Raw Input (`RIDEV_INPUTSINK`) via `ctypes`; fallback `RegisterHotKey` | **target:** posisi lewat API jendela Win32, topmost, click-through `WS_EX_LAYERED \| WS_EX_TRANSPARENT`; DPI-aware | **target:** `EnumWindows`/Win32 + monitor API | **target:** bundle `.exe` (PyInstaller) | belum diuji live; belum ada `.exe` |
-| **Linux X11 (distro/WM apa pun)** | `mss` (**ada**, diuji via Xwayland rootful) | **target:** XRecord/XInput2 raw listener (pasif) via `ctypes`; fallback `XGrabKey` | **target:** posisi/pin lewat WM/EWMH + GTK keep-above; click-through `Gdk.set_pass_through` (**ada** untuk GTK) | **target:** EWMH `_NET_ACTIVE_WINDOW`/client list; monitor lewat XRandR | bundle Linux **ada** | perlu penguji X11 nyata |
-| **Linux Wayland — GNOME/KDE** | `portal` (opt-in, **ada**; butuh system Python `dbus`/GStreamer) | **target:** XDG Desktop Portal `GlobalShortcuts` (dialog izin sekali) + evdev pasif (`/dev/input`) | **target:** Wayland tidak mengizinkan posisi klien; gunakan protokol/portal atau fallback posisi default; click-through GTK **ada** | **target:** portal/DBus atau evdev + API desktop; bukan `hyprctl` | bundle Linux **ada** | belum diuji live |
-| **Linux Wayland — wlroots (Sway, Hyprland)** | `grim` (**ada**, diuji di Hyprland); `portal` opt-in | **target:** portal `GlobalShortcuts` + evdev pasif; **ada (khusus Hyprland):** bind runtime `hyprctl eval` sebagai fast-path | **ada (Hyprland):** float/resize/move/pin via `hyprctl`; click-through GTK **ada**. Sway/ lainnya **target** | **ada (Hyprland):** `hyprctl clients/monitors`; Sway/lainnya **target** | bundle Linux **ada** | diuji penuh hanya di Hyprland |
+| **Windows 10/11** | `bettercam` (DXGI), fallback `mss` (**ada**, unit test) | **ada (unit test):** Raw Input (`RIDEV_INPUTSINK`) via `ctypes`; fallback `RegisterHotKey` | **target:** posisi lewat API jendela Win32, topmost, click-through `WS_EX_LAYERED \| WS_EX_TRANSPARENT`; DPI-aware | **target:** `EnumWindows`/Win32 + monitor API | **target:** bundle `.exe` (PyInstaller) | belum diuji live; belum ada `.exe` |
+| **Linux X11 (distro/WM apa pun)** | `mss` (**ada**, diuji via Xwayland rootful) | **ada (unit test):** XRecord pasif via `ctypes`; fallback `XGrabKey` | **target:** posisi/pin lewat WM/EWMH + GTK keep-above; click-through `Gdk.set_pass_through` (**ada** untuk GTK) | **target:** EWMH `_NET_ACTIVE_WINDOW`/client list; monitor lewat XRandR | bundle Linux **ada** | perlu penguji X11 nyata |
+| **Linux Wayland — GNOME/KDE** | `portal` (opt-in, **ada**; butuh system Python `dbus`/GStreamer) | **ada (sebagian):** evdev pasif `/dev/input` (diuji live di Hyprland) + XDG Desktop Portal `GlobalShortcuts` (registrasi live di Hyprland; dialog GNOME/KDE belum diuji) | **target:** Wayland tidak mengizinkan posisi klien; gunakan protokol/portal atau fallback posisi default; click-through GTK **ada** | **target:** portal/DBus atau evdev + API desktop; bukan `hyprctl` | bundle Linux **ada** | belum diuji live |
+| **Linux Wayland — wlroots (Sway, Hyprland)** | `grim` (**ada**, diuji di Hyprland); `portal` opt-in | **ada + teruji (Hyprland):** evdev pasif (tanpa grab, live), bind runtime `hyprctl eval` fast-path (live), portal `GlobalShortcuts` (registrasi live); Sway belum diuji | **ada (Hyprland):** float/resize/move/pin via `hyprctl`; click-through GTK **ada**. Sway/ lainnya **target** | **ada (Hyprland):** `hyprctl clients/monitors`; Sway/lainnya **target** | bundle Linux **ada** | diuji penuh hanya di Hyprland |
 | **macOS** (opsional) | `mss` (portable fallback) | **target:** `CGEventTap` (izin Accessibility) | **target:** level jendela + click-through | **target:** Quartz window list | belum ada | belum ditargetkan untuk rilis |
 
 Catatan: baris "target" sengaja ditulis jujur — kode hari ini belum memenuhinya.
@@ -58,9 +58,9 @@ otomatis:
 | Platform | Backend utama | Fallback | Sifat |
 | :--- | :--- | :--- | :--- |
 | Windows 10/11 | **Raw Input** (`RIDEV_INPUTSINK`) pada hidden message window via `ctypes` | `RegisterHotKey` | Pasif, tanpa admin, tidak merebut tombol dari game, jalan walau game fokus |
-| Linux X11 | **XRecord/XInput2** raw listener via `ctypes` | `XGrabKey` | Pasif lintas WM/distro; tanpa edit config |
-| Linux Wayland (semua compositor) | **XDG Desktop Portal GlobalShortcuts** (izin sekali lewat dialog) | **evdev** pasif `/dev/input` (tanpa portal, tanpa grab) | Portal = standar lintas compositor; evdev = cadangan yang tidak merebut tombol |
-| Hyprland | Bind runtime `hyprctl eval` | Portal / evdev | Hanya fast-path opsional; sudah ada dan tidak menulis config |
+| Linux X11 | **XRecord** raw listener via `ctypes` | `XGrabKey` (bentrok dilaporkan) | Pasif lintas WM/distro; tanpa edit config |
+| Linux Wayland (semua compositor) | **evdev** pasif `/dev/input` (tanpa dialog, tanpa grab) | **XDG Desktop Portal GlobalShortcuts** (izin sekali lewat dialog) | evdev tidak merebut tombol; portal = fallback standar lintas compositor saat `/dev/input` tidak terbaca |
+| Hyprland | Bind runtime `hyprctl eval` | evdev / portal | Hanya fast-path opsional; sudah ada dan tidak menulis config |
 | macOS | `CGEventTap` | — | Butuh izin Accessibility |
 
 Aturan perilaku:
@@ -132,16 +132,19 @@ Sebuah fitur baru dianggap selesai kalau:
 
 ## 7. Celah yang Diketahui Saat Ini
 
-- Hotkey global baru berjalan di Hyprland; Windows/X11/Wayland lain belum
-  punya backend.
-- Click-through Windows belum ada (hanya GTK `Gdk`).
+- Hotkey global sudah punya backend untuk semua platform target (evdev,
+  XRecord/XGrabKey, portal, Hyprland, Raw Input/RegisterHotKey) dan keybind
+  bisa diubah dari UI (tersimpan di data aplikasi). Yang **belum diuji live**:
+  X11 nyata (XRecord/XGrabKey), Windows (Raw Input/RegisterHotKey), dan dialog
+  portal GNOME/KDE. Diuji live sejauh ini: evdev, Hyprland fast-path, dan
+  registrasi portal di Hyprland.
+- Click-through Windows sudah ada di kode (layered + transparent) dan opacity
+  lintas platform, tetapi belum diuji live di Windows.
 - Penempatan/pin overlay dan deteksi monitor/jendela game masih bergantung
-  `hyprctl`/Hyprland.
+  `hyprctl`/Hyprland untuk jalur Wayland; backend X11/Windows/portal belum ada.
 - Belum ada bundle Windows; build CI memakai `--host-fallback` sehingga glibc
   arsip mengikuti runner, bukan jaminan Debian 12.
 - Wayland GNOME/KDE, X11 desktop nyata, multi-monitor fisik, dan DPI scaling
   Windows belum diuji live.
 - CI baru Ubuntu; belum ada job Windows dan belum ada tes E2E overlay/hotkey
   di CI.
-- Keybind belum bisa diubah dari UI dan belum ada backend selain bind runtime
-  Hyprland.

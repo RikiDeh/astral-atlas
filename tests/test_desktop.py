@@ -482,7 +482,13 @@ def test_overlay_endpoints_work_without_controller(desktop_script, tmp_path) -> 
             "running": False,
             "clickThrough": False,
             "error": None,
-            "hotkeys": [],
+            "hotkey": {
+                "available": False,
+                "backend": "none",
+                "keys": desktop_script.DEFAULT_HOTKEY_KEYS,
+                "bindings": [],
+                "notes": ["global hotkeys disabled"],
+            },
         }
     finally:
         control.shutdown()
@@ -673,6 +679,7 @@ def test_helper_overlay_window_forwards_protocol_commands(desktop_script, monkey
         "x": 100,
         "y": 24,
         "clickThrough": False,
+        "opacity": 1.0,
     }
     assert window.events.shown.wait(0) is True
     assert window.set_pass_through(True) is True
@@ -849,12 +856,32 @@ def test_helper_channel_reports_timeout_and_exit(desktop_script) -> None:
 
 class _FakeHotkeys:
     def __init__(self) -> None:
+        self.keys = {"quick-mark": "ALT + Q"}
         self._bindings = [
             {"action": "quick-mark", "key": "ALT + Q", "registered": True, "note": ""}
         ]
+        self.set_keys_calls: list[dict[str, str]] = []
 
     def bindings(self) -> list[dict[str, object]]:
         return list(self._bindings)
+
+    def status(self) -> dict[str, object]:
+        return {
+            "available": True,
+            "backend": "fake",
+            "keys": dict(self.keys),
+            "bindings": self.bindings(),
+            "notes": [],
+        }
+
+    def set_keys(self, keys: dict[str, str]) -> dict[str, object]:
+        self.set_keys_calls.append(dict(keys))
+        self.keys = dict(keys)
+        self._bindings = [
+            {"action": action, "key": spec, "registered": True, "note": ""}
+            for action, spec in keys.items()
+        ]
+        return self.status()
 
 
 def test_event_hub_fans_out_to_every_subscriber(desktop_script) -> None:
@@ -924,14 +951,50 @@ def test_hotkey_status_and_overlay_actions(desktop_script, tmp_path) -> None:
         with urllib.request.urlopen(base + "/api/hotkey/status", timeout=3) as response:
             data = json.loads(response.read())
         assert data == {
-            "supported": True,
+            "available": True,
+            "backend": "fake",
+            "keys": {"quick-mark": "ALT + Q"},
             "bindings": [
                 {"action": "quick-mark", "key": "ALT + Q", "registered": True, "note": ""}
             ],
+            "notes": [],
         }
 
         with urllib.request.urlopen(base + "/api/overlay/status", timeout=3) as response:
-            assert json.loads(response.read())["hotkeys"] == manager.bindings()
+            assert json.loads(response.read())["hotkey"] == manager.status()
+
+        request = urllib.request.Request(
+            base + "/api/hotkey/keys",
+            data=json.dumps({"keys": {"quick-mark": "CTRL + F9"}}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        saved: list[dict] = []
+        original_save = desktop_script.save_hotkey_keys
+        desktop_script.save_hotkey_keys = lambda keys: saved.append(dict(keys)) or True
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                data = json.loads(response.read())
+        finally:
+            desktop_script.save_hotkey_keys = original_save
+        expected_keys = {
+            **desktop_script.DEFAULT_HOTKEY_KEYS,
+            "quick-mark": "CTRL + F9",
+        }
+        assert data["ok"] is True
+        assert data["keys"] == expected_keys
+        assert manager.set_keys_calls == [expected_keys]
+        assert saved == [expected_keys]
+
+        bad = urllib.request.Request(
+            base + "/api/hotkey/keys",
+            data=json.dumps({"keys": {"quick-mark": "HYPER + Q"}}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(bad, timeout=3)
+        assert caught.value.code == 400
 
         request = urllib.request.Request(
             base + "/api/overlay/start", method="POST", data=b"{}",
@@ -968,3 +1031,22 @@ def test_hotkey_status_and_overlay_actions(desktop_script, tmp_path) -> None:
     finally:
         control.shutdown()
         server.shutdown()
+
+
+def test_hotkey_settings_round_trip_and_validation(tmp_path, desktop_script) -> None:
+    path = tmp_path / "settings.json"
+    assert desktop_script.load_hotkey_keys(path) == desktop_script.DEFAULT_HOTKEY_KEYS
+
+    keys = {"quick-mark": "CTRL + F9", "toggle-overlay": "ALT + M"}
+    assert desktop_script.save_hotkey_keys(keys, path) is True
+    loaded = desktop_script.load_hotkey_keys(path)
+    assert loaded["quick-mark"] == "CTRL + F9"
+    assert loaded["toggle-overlay"] == "ALT + M"
+    assert loaded["toggle-click-through"] == desktop_script.DEFAULT_HOTKEY_KEYS["toggle-click-through"]
+
+    assert desktop_script.merge_hotkey_keys(desktop_script.DEFAULT_HOTKEY_KEYS, "bad") is None
+    assert desktop_script.merge_hotkey_keys(desktop_script.DEFAULT_HOTKEY_KEYS, {"nope": "ALT + Q"}) is None
+    assert desktop_script.merge_hotkey_keys(desktop_script.DEFAULT_HOTKEY_KEYS, {"quick-mark": "HYPER + Q"}) is None
+    # Corrupt settings fall back to defaults instead of crashing startup.
+    path.write_text("{not json", encoding="utf-8")
+    assert desktop_script.load_hotkey_keys(path) == desktop_script.DEFAULT_HOTKEY_KEYS

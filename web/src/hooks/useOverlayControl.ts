@@ -4,6 +4,8 @@ const STATUS_URL = "/api/overlay/status";
 const START_URL = "/api/overlay/start";
 const STOP_URL = "/api/overlay/stop";
 const CLICK_THROUGH_URL = "/api/overlay/click-through";
+const HOTKEY_KEYS_URL = "/api/hotkey/keys";
+const OPACITY_URL = "/api/overlay/opacity";
 const POLL_MS = 2500;
 
 export interface HotkeyBindingInfo {
@@ -13,13 +15,23 @@ export interface HotkeyBindingInfo {
   note: string;
 }
 
+export interface HotkeyStatus {
+  available: boolean;
+  backend: string;
+  keys: Record<string, string>;
+  bindings: HotkeyBindingInfo[];
+  notes: string[];
+}
+
 export interface OverlayStatus {
   available: boolean;
   running: boolean;
   clickThrough: boolean;
+  clickThroughApplied?: boolean;
+  opacity?: number;
   monitor: string | null;
   error: string | null;
-  hotkeys?: HotkeyBindingInfo[];
+  hotkey?: HotkeyStatus;
 }
 
 export interface OverlayControl {
@@ -30,6 +42,8 @@ export interface OverlayControl {
   start: () => Promise<void>;
   stop: () => Promise<void>;
   setClickThrough: (enabled: boolean) => Promise<void>;
+  setHotkeys: (keys: Record<string, string>) => Promise<void>;
+  setOpacity: (opacity: number) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -107,6 +121,14 @@ export function useOverlayControl(): OverlayControl {
     (enabled: boolean) => mutate(CLICK_THROUGH_URL, { clickThrough: enabled }),
     [mutate],
   );
+  const setHotkeys = useCallback(
+    (keys: Record<string, string>) => mutate(HOTKEY_KEYS_URL, { keys }),
+    [mutate],
+  );
+  const setOpacity = useCallback(
+    (opacity: number) => mutate(OPACITY_URL, { opacity }),
+    [mutate],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -118,5 +140,16 @@ export function useOverlayControl(): OverlayControl {
     };
   }, [refresh]);
 
-  return { status, available, busy, error, start, stop, setClickThrough, refresh };
+  return {
+    status,
+    available,
+    busy,
+    error,
+    start,
+    stop,
+    setClickThrough,
+    setHotkeys,
+    setOpacity,
+    refresh,
+  };
 }

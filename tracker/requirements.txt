@@ -4,6 +4,7 @@ mss>=9.0.1
 websockets>=12.0
 Pillow>=10.2.0
 onnxruntime>=1.17.0
+jeepney>=0.8.0
 pytest>=8.0.0
 
 # Optional: general-purpose OCR fallback (--reader rapid)

@@ -17,6 +17,7 @@ dependencies = [
     "websockets>=12",
     "Pillow>=10.2",
     "onnxruntime>=1.17",
+    "jeepney>=0.8",
 ]
 
 [project.optional-dependencies]

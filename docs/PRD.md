@@ -90,10 +90,10 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 | Platform | Backend capture | Hotkey global (target) | Overlay (target) | Status uji |
 | :--- | :--- | :--- | :--- | :--- |
-| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | portal/evdev; fast-path `hyprctl` (Hyprland) | Hyprland: `hyprctl`; lainnya perlu backend | Diuji penuh hanya Hyprland |
-| Linux X11 (distro/WM apa pun) | `mss` | XRecord, fallback `XGrabKey` | Win32-like window API + GTK click-through | X11 nyata perlu penguji |
-| Linux GNOME/KDE Wayland | `portal` | portal `GlobalShortcuts`/evdev | perlu backend posisi/pin | Backend capture siap; perlu penguji |
-| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Raw Input, fallback `RegisterHotKey` | Win32 posisi/pin + click-through layered | Backend capture siap; perlu mesin/penguji Windows |
+| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | evdev (live) / portal; fast-path `hyprctl` (Hyprland, live) | Hyprland: `hyprctl`; lainnya perlu backend | Diuji penuh hanya Hyprland |
+| Linux X11 (distro/WM apa pun) | `mss` | XRecord, fallback `XGrabKey` (**ada**, unit test) | Win32-like window API + GTK click-through | X11 nyata perlu penguji |
+| Linux GNOME/KDE Wayland | `portal` | evdev pasif → portal `GlobalShortcuts` (**ada**, sebagian diuji live) | perlu backend posisi/pin | Backend capture siap; perlu penguji |
+| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Raw Input, fallback `RegisterHotKey` (**ada**, unit test) | Win32 posisi/pin + click-through layered | Backend capture siap; perlu mesin/penguji Windows |
 
 Hotkey global tidak boleh bergantung pada satu compositor: Hyprland runtime
 bind hanya fast-path opsional. Detail backend, kriteria selesai, dan celah
@@ -229,15 +229,15 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **FR-31:** Hotkey global lintas platform tanpa edit config pengguna: satu
   antarmuka aksi (`quick-mark`, `toggle-overlay`, `toggle-click-through`)
   dengan backend per OS/sesi yang dipilih otomatis dan fallback berlapis.
-  Target backend: Windows **Raw Input** (`RIDEV_INPUTSINK` via `ctypes`) dengan
-  fallback `RegisterHotKey`; Linux X11 **XRecord/XInput2** pasif dengan
-  fallback `XGrabKey`; Linux Wayland **XDG Desktop Portal GlobalShortcuts**
-  dengan fallback **evdev** pasif `/dev/input`; Hyprland bind runtime
-  `hyprctl eval` sebagai fast-path opsional (**sudah ada**); macOS
-  `CGEventTap` (opsional). Default `Alt + Q` / `Alt + M` / `Alt + C`, bisa
-  diubah dari UI aplikasi (disimpan di data aplikasi), non-consuming bila
-  memungkinkan, bentrok terdeteksi dan dilaporkan di UI/`--doctor`. Status
-  per platform dan celahnya: [`docs/PORTABILITY.md`](PORTABILITY.md).
+  Backend: Windows **Raw Input** (`RIDEV_INPUTSINK` via `ctypes`) dengan
+  fallback `RegisterHotKey`; Linux **evdev** pasif `/dev/input` → X11
+  **XRecord** pasif → `XGrabKey`; Linux Wayland **XDG Desktop Portal
+  GlobalShortcuts** sebagai fallback; Hyprland bind runtime `hyprctl eval`
+  sebagai fast-path opsional; macOS `CGEventTap` (opsional). Default
+  `Alt + Q` / `Alt + M` / `Alt + C`, bisa diubah dari UI aplikasi (disimpan di
+  data aplikasi), non-consuming bila memungkinkan, bentrok terdeteksi dan
+  dilaporkan di UI/`--doctor`. Status uji dan celahnya:
+  [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **FR-32:** Paritas overlay & deteksi jendela/monitor lintas platform:
   penempatan/pin dan click-through overlay di Windows (Win32 layered +
   transparent), X11 (EWMH/XRandR), dan Wayland non-Hyprland (protokol/portal
@@ -308,12 +308,12 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   sistem. Panduan pengguna Linux: `docs/INSTALL.md`; panduan build/rilis:
   `docs/SETUP.md`.
 - **Phase 9 (Portabilitas penuh lintas platform — target, belum selesai):**
-  hotkey global untuk Windows/X11/Wayland non-Hyprland (Raw Input, XRecord,
-  portal + evdev) dan keybind yang bisa diubah dari UI; overlay & deteksi
-  jendela/monitor lintas platform (click-through Windows, posisi/pin non-
-  Hyprland, DPI/multi-monitor); bundle Windows `.exe`; CI matriks Linux +
-  Windows; uji live X11 nyata, GNOME/KDE Wayland, dan Windows. Acuan:
-  [`docs/PORTABILITY.md`](PORTABILITY.md).
+  hotkey global semua platform (evdev, XRecord/XGrabKey, portal, Hyprland,
+  Raw Input/RegisterHotKey) dan keybind yang bisa diubah dari UI **sudah ada
+  di kode**; tersisa overlay & deteksi jendela/monitor lintas platform
+  (posisi/pin non-Hyprland, DPI/multi-monitor), bundle Windows `.exe`, CI
+  matriks Linux + Windows, dan uji live X11 nyata, GNOME/KDE Wayland, serta
+  Windows. Acuan: [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **Post-MVP:** minimap rotasi (non-Locked North).
 
 ---

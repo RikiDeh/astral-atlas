@@ -39,6 +39,9 @@ hiddenimports = [
     "webview.platforms.gtk",
     # MssBackend imports mss lazily inside start(), so PyInstaller misses it.
     "mss",
+    # Portal hotkeys import jeepney lazily inside start().
+    "jeepney",
+    "jeepney.io.blocking",
 ]
 
 # The bundle ships the 1 MB CTC model, so the general-purpose RapidOCR

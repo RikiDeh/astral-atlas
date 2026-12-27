@@ -132,3 +132,37 @@ def test_probe_webkit_python_sanitizes_frozen_library_path(monkeypatch, tmp_path
     monkeypatch.setenv("LD_LIBRARY_PATH", f"{tmp_path / '_internal'}:/custom/lib")
     monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/custom/lib")
     assert doctor.probe_webkit_python(str(python), helper) == "WebKitGTK 2.54.5"
+
+
+def test_hotkey_check_reports_evdev_and_fallbacks(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.sys, "platform", "linux")
+    monkeypatch.setattr(doctor, "_check_session", lambda: doctor.Check("Sesi", "ok", ""))
+    from tracker import hotkeys
+
+    monkeypatch.setattr(hotkeys, "evdev_device_paths", lambda: ["/dev/input/event0"])
+    monkeypatch.setattr(hotkeys, "_x11_session", lambda: False)
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    check = doctor._check_hotkeys()
+    assert check.status == "ok"
+    assert "evdev pasif" in check.detail
+    assert "portal GlobalShortcuts" in check.detail
+
+    monkeypatch.setattr(hotkeys, "evdev_device_paths", lambda: [])
+    check = doctor._check_hotkeys()
+    assert check.status == "warn"
+    assert "portal GlobalShortcuts" in check.detail
+
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+    check = doctor._check_hotkeys()
+    assert check.status == "warn"
+    assert "hotkey di dalam aplikasi" in check.detail
+
+
+def test_hotkey_check_reports_windows_raw_input(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.sys, "platform", "win32")
+    check = doctor._check_hotkeys()
+    assert check.status == "ok"
+    assert "Raw Input" in check.detail

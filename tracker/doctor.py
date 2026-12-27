@@ -323,6 +323,51 @@ def _check_window() -> Check:
     )
 
 
+def _check_hotkeys() -> Check:
+    from . import hotkeys
+
+    if sys.platform.startswith("win"):
+        return Check(
+            "Hotkey global",
+            "ok",
+            "Raw Input pasif (tanpa admin) · fallback RegisterHotKey",
+        )
+    if not sys.platform.startswith("linux"):
+        return Check(
+            "Hotkey global",
+            "warn",
+            "belum ada backend untuk OS ini; hotkey di dalam aplikasi tetap jalan",
+        )
+    devices = hotkeys.evdev_device_paths()
+    fallbacks: list[str] = []
+    if hotkeys._x11_session():
+        fallbacks.append("XRecord/X11")
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        fallbacks.append("bind runtime Hyprland")
+    wayland = bool(os.environ.get("WAYLAND_DISPLAY")) or (
+        os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+    )
+    if wayland:
+        fallbacks.append("portal GlobalShortcuts")
+    if devices:
+        detail = f"evdev pasif ({len(devices)} device /dev/input terbaca, tanpa grab)"
+        if fallbacks:
+            detail += " · fallback: " + ", ".join(fallbacks)
+        return Check("Hotkey global", "ok", detail)
+    if fallbacks:
+        return Check(
+            "Hotkey global",
+            "warn",
+            "evdev tidak terbaca (grup input/udev/ACL); fallback: "
+            + ", ".join(fallbacks),
+        )
+    return Check(
+        "Hotkey global",
+        "warn",
+        "tidak ada backend global; hotkey di dalam aplikasi tetap jalan",
+    )
+
+
 def _check_browser() -> Check:
     opener = shutil.which("xdg-open")
     if opener:
@@ -339,6 +384,7 @@ def collect_checks() -> list[Check]:
         _check_assets(),
         _check_session(),
         _check_capture(),
+        _check_hotkeys(),
         _check_window(),
         _check_browser(),
     ]

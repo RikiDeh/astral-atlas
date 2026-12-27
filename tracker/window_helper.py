@@ -149,6 +149,7 @@ class HelperApp:
         self.overlay_x: int | None = None
         self.overlay_y: int | None = None
         self.click_through = False
+        self.opacity = 1.0
 
     # -- Hyprland window geometry -----------------------------------------
     # Wayland ignores client-side window.move()/resize(), so on Hyprland the
@@ -389,11 +390,19 @@ class HelperApp:
         self.overlay_y = None
         self.click_through = bool(payload.get("clickThrough"))
         applied = self.apply_click_through(self.click_through)
+        try:
+            self.opacity = max(0.2, min(1.0, float(payload.get("opacity", 1.0))))
+        except (TypeError, ValueError):
+            self.opacity = 1.0
+        if self.opacity < 1.0:
+            with contextlib.suppress(Exception):
+                window.set_opacity(self.opacity)
         return {
             "ok": True,
             "running": True,
             "clickThrough": self.click_through,
             "passThrough": applied,
+            "opacity": self.opacity,
         }
 
     def stop_overlay(self) -> dict:
@@ -436,6 +445,27 @@ class HelperApp:
         if width is None or height is None:
             width, height = window.get_size()
         emit({"event": "overlay-size", "width": width, "height": height})
+
+    def set_overlay_opacity(self, payload: dict) -> dict:
+        window = self.overlay_window
+        try:
+            value = max(0.2, min(1.0, float(payload.get("opacity", 1.0))))
+        except (TypeError, ValueError):
+            return {"ok": False, "running": window is not None, "error": "opacity tidak valid"}
+        self.opacity = value
+        applied = False
+        if window is not None:
+            try:
+                window.set_opacity(value)
+                applied = True
+            except Exception:  # noqa: BLE001
+                applied = False
+        return {
+            "ok": window is None or applied,
+            "running": window is not None,
+            "opacity": value,
+            "applied": applied,
+        }
 
     def apply_click_through(self, enabled: bool) -> bool:
         self.click_through = bool(enabled)
@@ -535,6 +565,8 @@ class HelperApp:
             result = self.move_overlay(payload)
         elif command == "overlay-resize":
             result = self.resize_overlay(payload)
+        elif command == "overlay-opacity":
+            result = self.set_overlay_opacity(payload)
         elif command == "overlay-click-through":
             enabled = bool(payload.get("enabled"))
             applied = self.apply_click_through(enabled)

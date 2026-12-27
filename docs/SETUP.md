@@ -713,17 +713,18 @@ masih tampil di chart overworld-nya dan alternatifnya tersimpan di
 
 ### Hotkey global & quick-mark
 
-**Target produk:** hotkey global yang sama jalan di Windows, X11, dan Wayland
-(GNOME/KDE/Sway/Hyprland) **tanpa pengguna mengedit config apa pun**. Backend
-rencananya: Windows Raw Input (fallback `RegisterHotKey`), X11 XRecord
-(fallback `XGrabKey`), Wayland portal `GlobalShortcuts` + evdev pasif,
-Hyprland bind runtime sebagai fast-path, plus keybind yang bisa diubah dari UI.
-Rincian dan matriks status: [`docs/PORTABILITY.md`](PORTABILITY.md).
+Hotkey global yang sama jalan di Windows, X11, dan Wayland
+(GNOME/KDE/Sway/Hyprland) **tanpa pengguna mengedit config apa pun**. Aplikasi
+memilih backend pertama yang tersedia saat start, dengan fallback berlapis:
 
-**Status saat ini:** baru backend Hyprland yang diimplementasikan. Di Hyprland,
-aplikasi desktop mendaftarkan bind **runtime** lewat `hyprctl eval` saat start
-dan menghapusnya saat keluar (tidak menulis file config; bind ditandai
-`non_consuming` sehingga game tetap menerima tombol yang sama):
+| Platform | Urutan backend | Sifat |
+| :--- | :--- | :--- |
+| Linux (X11/Wayland, WM apa pun) | **evdev** pasif `/dev/input/event*` → X11 **XRecord** → **XGrabKey** → portal **GlobalShortcuts** | evdev/XRecord tidak merebut tombol dari game; XGrabKey/portal bisa memakai tombol |
+| Hyprland | evdev → bind runtime **`hyprctl eval`** (non-consuming, tanpa tulis config) → portal | bind runtime dibersihkan saat keluar |
+| Windows 10/11 | **Raw Input** (`RIDEV_INPUTSINK`, pasif, tanpa admin) → `RegisterHotKey` | Raw Input tidak merebut tombol dari game |
+
+Default keybind (bisa diubah dari panel **HUD overlay**, tersimpan di
+`settings.json` data aplikasi — bukan config WM/compositor):
 
 | Hotkey | Aksi |
 | :--- | :--- |
@@ -731,12 +732,16 @@ dan menghapusnya saat keluar (tidak menulis file config; bind ditandai
 | `Alt + M` | Tampilkan / sembunyikan mini-map overlay |
 | `Alt + C` | Nyalakan / matikan click-through overlay |
 
-Bind hanya dipasang kalau kombinasi itu belum dipakai bind lain (mis. milik
-config pengguna); kalau bentrok, bind dilewati dan dilaporkan di panel **HUD
-overlay** (yang juga menampilkan daftar hotkey aktif). Di compositor selain
-Hyprland dan Windows, bind global belum tersedia (target backend di atas);
-`Q` tetap bekerja saat jendela aplikasi fokus. Matikan bind global dengan
-`--no-hotkeys`.
+Panel **HUD overlay** menampilkan backend aktif, daftar hotkey terdaftar, dan
+alasan fallback/bentrok (bind Hyprland yang sudah dipakai program lain tidak
+ditimpa; `RegisterHotKey`/`XGrabKey` yang bentrok dilewati dan dilaporkan).
+`--doctor` juga melaporkan backend hotkey yang akan dipakai. Kalau tidak ada
+backend global yang tersedia, `Q` tetap bekerja saat jendela aplikasi fokus dan
+UI menjelaskan statusnya. Matikan seluruh hotkey global dengan `--no-hotkeys`.
+
+**Status uji:** evdev, bind runtime Hyprland, dan registrasi portal di Hyprland
+sudah diuji live; X11 nyata, Windows, dan dialog portal GNOME/KDE baru diuji
+lewat unit test. Rincian dan matriks status: [`docs/PORTABILITY.md`](PORTABILITY.md).
 
 Di dalam jendela aplikasi, tekan **Q** (tanpa Ctrl/Alt/Meta, bukan saat mengetik
 di kolom input) untuk menandai marker terdekat dari posisi live sebagai *found*,
@@ -745,14 +750,13 @@ atau membatalkannya kalau sudah ditandai. Radius pencarian mengikuti lebar chart
 toast singkat berisi nama dan jarak. Shortcut ini bekerja di panel mana pun dan
 tidak mengubah peta aktif.
 
-Cara kerja hotkey global (jalur Hyprland saat ini): bind Hyprland menjalankan
-`curl` (fallback `python3`) yang POST ke
-`http://127.0.0.1:<port-ui>/api/hotkey/<aksi>`; shell meneruskannya ke UI
-lewat server-sent events (`/api/events`) untuk quick-mark, atau langsung ke
-overlay untuk toggle. Event Source tetap tersambung walau jendela utama
-tertutup game, jadi penandaan tetap terjadi saat fokus di game. Kontrak
-loopback/SSE ini netral platform dan akan dipakai juga oleh backend Windows,
-X11, dan Wayland lain.
+Cara kerja hotkey global: backend evdev/XRecord/Raw Input/portal memanggil
+aksi langsung di proses shell; jalur Hyprland menjalankan `curl` (fallback
+`python3`) yang POST ke `http://127.0.0.1:<port-ui>/api/hotkey/<aksi>`. Shell
+meneruskannya ke UI lewat server-sent events (`/api/events`) untuk quick-mark,
+atau langsung ke overlay untuk toggle. Event Source tetap tersambung walau
+jendela utama tertutup game, jadi penandaan tetap terjadi saat fokus di game.
+Kontrak loopback/SSE ini netral platform dan dipakai semua backend.
 
 ### Ultrawide & multi-monitor
 
@@ -949,7 +953,7 @@ beberapa KB per sesi).
 | Drag border tidak memindahkan overlay di Wayland | Pakai jendela native (helper WebKitGTK/pywebview), bukan `--browser`. Di helper, border/grip memakai drag native GTK; di Hyprland pindah/resize lewat API juga memakai `hyprctl` |
 | Map mini tidak bisa di-pan | Pastikan klik di area peta (bukan strip border 7 px); saat **Click-through** aktif input memang diteruskan ke game |
 | `Q` tidak menandai apa pun | Butuh posisi live (state `LOCKED`/`PAUSED`) dan marker dalam radius; cek toast yang muncul. Tidak aktif saat fokus di kolom input |
-| Hotkey global (`Alt + Q` dll.) tidak jalan | Biasanya bind bentrok dengan bind Hyprland lain — panel **HUD overlay** menampilkan statusnya. Cek `hyprctl binds -j` lalu cari deskripsi "Astral Atlas"; `--no-hotkeys` mematikan bind otomatis |
+| Hotkey global (`Alt + Q` dll.) tidak jalan | Panel **HUD overlay** (dan `--doctor`) menampilkan backend aktif, hotkey terdaftar, dan alasan fallback/bentrok. Di Linux cek apakah user bisa membaca `/dev/input/event*` (grup `input`/ACL udev); di Hyprland cek `hyprctl binds -j` untuk deskripsi "Astral Atlas" |
 | `update_appsample_assets.py` gagal parse | Situs appsample berubah struktur bundle JS; lihat pesan error dan perbarui parser di `scripts/update_appsample_assets.py` (tes: `tests/test_update_assets.py`) |
 | HUD ultrawide tidak terbaca (pillarbox) | Pastikan game berjalan borderless 16:9/16:10/4:3 di tengah; tracker memindai offset pillarbox otomatis |
 | Dot berhenti update saat pindah workspace | Normal untuk `grim`/`mss`: capture hanya melihat layar yang tampil. Dot menahan posisi terakhir (`PAUSED`) dan lanjut saat kembali ke game. Mau tetap update lintas workspace? `--backend portal` (beban compositor naik, lihat tabel anggaran CPU). |

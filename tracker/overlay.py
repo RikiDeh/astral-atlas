@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 from .paths import system_env
@@ -475,12 +476,69 @@ def resize_on_hyprland(
     return _hypr_result_ok(result)
 
 
-def pass_through(native: object, enabled: bool) -> bool:
-    """Make the overlay's GTK window ignore (or accept) pointer input.
+#: Win32 extended window styles used for click-through and opacity.
+_GWL_EXSTYLE = -20
+_WS_EX_LAYERED = 0x00080000
+_WS_EX_TRANSPARENT = 0x00000020
+_LWA_ALPHA = 0x00000002
 
-    Uses ``Gdk.Window.set_pass_through`` (GTK 3.24+, X11 and Wayland). A
-    frameless overlay also keeps its drag area: when click-through is on the
-    user can still toggle it from the app window.
+
+def _win32_hwnd(native: object) -> int | None:
+    """Extract a Win32 HWND from a pywebview/WinForms window object."""
+    if native is None:
+        return None
+    for attr in ("Handle", "handle", "HWND", "hwnd"):
+        value = getattr(native, attr, None)
+        if value is None:
+            continue
+        if hasattr(value, "ToInt64"):
+            try:
+                return int(value.ToInt64())
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _win32_user32() -> object | None:
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+
+        return ctypes.windll.user32  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _win32_get_exstyle(user32: object, hwnd: int) -> int:
+    import ctypes
+
+    getter = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
+    getter.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    getter.restype = ctypes.c_ssize_t
+    return int(getter(hwnd, _GWL_EXSTYLE))
+
+
+def _win32_set_exstyle(user32: object, hwnd: int, style: int) -> None:
+    import ctypes
+
+    setter = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+    setter.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+    setter.restype = ctypes.c_ssize_t
+    setter(hwnd, _GWL_EXSTYLE, style)
+
+
+def pass_through(native: object, enabled: bool) -> bool:
+    """Make the overlay window ignore (or accept) pointer input.
+
+    Linux/GTK uses ``Gdk.Window.set_pass_through``; Windows toggles
+    ``WS_EX_TRANSPARENT`` on a layered window. A frameless overlay also keeps
+    its drag area: when click-through is on the user can still toggle it from
+    the app window or a global hotkey.
     """
     if native is None:
         return False
@@ -488,13 +546,61 @@ def pass_through(native: object, enabled: bool) -> bool:
         gdk_window = native.get_window()
     except Exception:  # noqa: BLE001 - native is a platform object
         gdk_window = None
-    if gdk_window is None or not hasattr(gdk_window, "set_pass_through"):
+    if gdk_window is not None and hasattr(gdk_window, "set_pass_through"):
+        try:
+            gdk_window.set_pass_through(bool(enabled))
+            return True
+        except Exception:  # noqa: BLE001 - compositor may reject the hint
+            return False
+    user32 = _win32_user32()
+    hwnd = _win32_hwnd(native)
+    if user32 is None or hwnd is None:
         return False
     try:
-        gdk_window.set_pass_through(bool(enabled))
-    except Exception:  # noqa: BLE001 - compositor may reject the hint
+        style = _win32_get_exstyle(user32, hwnd)
+        if enabled:
+            style |= _WS_EX_LAYERED | _WS_EX_TRANSPARENT
+        else:
+            style &= ~_WS_EX_TRANSPARENT
+        _win32_set_exstyle(user32, hwnd, style)
+        if enabled:
+            user32.SetLayeredWindowAttributes(hwnd, 0, 255, _LWA_ALPHA)
+        return True
+    except Exception:  # noqa: BLE001 - best effort per platform
         return False
-    return True
+
+
+def set_opacity(native: object, opacity: float) -> bool:
+    """Set overlay window opacity (0.2..1.0) on GTK or Windows."""
+    value = max(0.2, min(1.0, float(opacity)))
+    if native is None:
+        return False
+    target = native
+    getter = getattr(native, "get_toplevel", None)
+    if callable(getter):
+        try:
+            target = getter() or native
+        except Exception:  # noqa: BLE001
+            target = native
+    setter = getattr(target, "set_opacity", None)
+    if callable(setter):
+        try:
+            setter(value)
+            return True
+        except Exception:  # noqa: BLE001
+            pass
+    user32 = _win32_user32()
+    hwnd = _win32_hwnd(native)
+    if user32 is None or hwnd is None:
+        return False
+    try:
+        style = _win32_get_exstyle(user32, hwnd)
+        _win32_set_exstyle(user32, hwnd, style | _WS_EX_LAYERED)
+        alpha = max(0, min(255, round(value * 255)))
+        user32.SetLayeredWindowAttributes(hwnd, 0, alpha, _LWA_ALPHA)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 __all__ = [
@@ -515,4 +621,5 @@ __all__ = [
     "place_on_hyprland",
     "resolve_overlay_bounds",
     "resize_on_hyprland",
+    "set_opacity",
 ]
