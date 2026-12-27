@@ -317,7 +317,16 @@ class HelperApp:
     # -- windows -----------------------------------------------------------
     def _webview(self, manager=None):
         if manager is not None:
-            view = self.WebKit2.WebView.new_with_user_content_manager(manager)
+            # Bind the content manager *and* the app's WebContext: in
+            # ``new_with_user_content_manager`` WebKit creates a default
+            # context with no persistent storage, so the overlay could not
+            # see the main window's localStorage (found marks, active chart).
+            try:
+                view = self.WebKit2.WebView(
+                    user_content_manager=manager, web_context=self.context
+                )
+            except TypeError:
+                view = self.WebKit2.WebView.new_with_user_content_manager(manager)
         else:
             view = self.WebKit2.WebView.new_with_context(self.context)
         # pywebview paints the WebView with the window's background colour so

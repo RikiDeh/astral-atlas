@@ -195,3 +195,57 @@ def test_begin_drag_handles_only_the_frame_and_the_grip(monkeypatch) -> None:
     before = len(window.drag_calls)
     assert app._begin_drag(None, map_event) is False
     assert len(window.drag_calls) == before
+
+
+class _FakeView:
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
+        self.background: str | None = None
+
+    def set_background_color(self, rgba) -> None:
+        self.background = rgba
+
+    def get_settings(self):
+        return SimpleNamespace()
+
+
+class _FakeWebKit2:
+    def __init__(self) -> None:
+        self.init_kwargs: list[dict] = []
+        self.fallback_calls: list[object] = []
+        outer = self
+
+        class WebView(_FakeView):
+            def __init__(self, **kwargs) -> None:
+                if outer.fail_init:
+                    raise TypeError("unsupported keyword")
+                super().__init__(**kwargs)
+                outer.init_kwargs.append(kwargs)
+
+            @staticmethod
+            def new_with_user_content_manager(manager):
+                outer.fallback_calls.append(manager)
+                return _FakeView()
+
+        self.WebView = WebView
+        self.fail_init = False
+
+
+def test_webview_with_content_manager_shares_the_main_context() -> None:
+    webkit = _FakeWebKit2()
+    app = window_helper.HelperApp(None, None, None, webkit, "MAIN-CONTEXT", Path("/tmp"))
+    view = app._webview("OVERLAY-MANAGER")
+    assert isinstance(view, _FakeView)
+    assert webkit.init_kwargs == [
+        {"user_content_manager": "OVERLAY-MANAGER", "web_context": "MAIN-CONTEXT"}
+    ]
+    assert webkit.fallback_calls == []
+
+
+def test_webview_falls_back_when_combined_constructor_is_unavailable() -> None:
+    webkit = _FakeWebKit2()
+    webkit.fail_init = True
+    app = window_helper.HelperApp(None, None, None, webkit, "MAIN-CONTEXT", Path("/tmp"))
+    view = app._webview("OVERLAY-MANAGER")
+    assert isinstance(view, _FakeView)
+    assert webkit.fallback_calls == ["OVERLAY-MANAGER"]
