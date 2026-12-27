@@ -1994,13 +1994,30 @@ time {
   text-shadow: 0 0 5px rgba(111, 227, 198, 0.9);
 }
 
-.index__item.is-collected .index__diamond {
-  opacity: 0.5;
-  background: color-mix(in srgb, var(--item-color) 30%, transparent);
+/* A found marker replaces its diamond with a bright mint check, so the
+   "found" state in the index is unmistakable at a glance. */
+.index__found {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(111, 227, 198, 0.55);
+  border-radius: 50%;
+  background: rgba(16, 42, 40, 0.95);
+  color: #bff7ea;
+  font-size: 9px;
+  line-height: 1;
+  text-shadow: 0 0 6px rgba(111, 227, 198, 0.8);
 }
 
-.index__item.is-collected .index__check {
-  opacity: 1;
+.index__item.is-collected {
+  background: rgba(111, 227, 198, 0.045);
+}
+
+.index__item.is-collected .index__name {
+  color: var(--bone-dim);
+  text-decoration: line-through;
+  text-decoration-color: rgba(111, 227, 198, 0.35);
 }
 
 .index__text {
@@ -2018,10 +2035,6 @@ time {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.index__item.is-collected .index__name {
-  color: var(--bone-dim);
 }
 
 .index__sub {

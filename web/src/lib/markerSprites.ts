@@ -17,6 +17,39 @@ export interface SpriteSet {
   selected: HTMLImageElement;
 }
 
+/**
+ * Draw a clear mint check badge on a canvas sprite for markers marked found.
+ * The main map and the mini-map use the same badge so a found mark reads the
+ * same in both windows.
+ */
+export function drawFoundBadge(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerY: number,
+  size: number,
+): void {
+  const radius = Math.max(5, size / 2);
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+  ctx.fillStyle = "#102a28";
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, radius * 0.2);
+  ctx.strokeStyle = "#6fe3c6";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(centerX - radius * 0.42, centerY + radius * 0.02);
+  ctx.lineTo(centerX - radius * 0.1, centerY + radius * 0.36);
+  ctx.lineTo(centerX + radius * 0.48, centerY - radius * 0.34);
+  ctx.lineWidth = Math.max(1.5, radius * 0.34);
+  ctx.strokeStyle = "#bff7ea";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke();
+  ctx.restore();
+}
+
 const CATEGORY_META: Record<string, { fill: string; glyph: string }> = {
   Waypoint: {
     fill: "#38bdf8",
@@ -72,30 +105,77 @@ function makeSvgImage(svg: string): HTMLImageElement {
   return img;
 }
 
-function buildFallbackSet(category: string, onLoad: () => void): SpriteSet {
+// Several markers share the same icon image. Register every waiting redraw so
+// each of them switches from the placeholder to the real sprite once the
+// image settles.
+const imageWaiters = new WeakMap<HTMLImageElement, Set<() => void>>();
+
+function whenImageSettles(image: HTMLImageElement, onLoad: () => void): void {
+  // Already usable: the caller can draw it right now. Never fire the callback
+  // synchronously here, or callbacks that re-fetch sprites would recurse.
+  if (image.complete) return;
+  let waiters = imageWaiters.get(image);
+  if (!waiters) {
+    waiters = new Set();
+    imageWaiters.set(image, waiters);
+    const settle = () => {
+      const pending = imageWaiters.get(image);
+      imageWaiters.delete(image);
+      pending?.forEach((callback) => callback());
+    };
+    image.addEventListener("load", settle, { once: true });
+    image.addEventListener("error", settle, { once: true });
+  }
+  waiters.add(onLoad);
+}
+
+/**
+ * Drawn fallback sprite set for a category. ``normal`` and ``selected`` keep
+ * the category colour; ``collected`` is a clear dark tile with a mint check so
+ * found markers are obvious on every chart.
+ */
+function buildFallbackSet(category: string): SpriteSet {
   const meta = CATEGORY_META[category] ?? CATEGORY_META.Other;
 
-  const render = (bg: string, stroke: string, strokeWidth: number, opacity: number) => {
+  const render = (bg: string, stroke: string, strokeWidth: number, opacity: number, body: string) => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" opacity="${opacity}">
       <circle cx="12" cy="12" r="10.2" fill="${bg}" stroke="${stroke}" stroke-width="${strokeWidth}"/>
-      ${meta.glyph}
+      ${body}
     </svg>`;
-    const img = makeSvgImage(svg);
-    img.onload = onLoad;
-    return img;
+    return makeSvgImage(svg);
   };
 
   return {
-    normal: render(meta.fill, "#0b131c", 1.8, 0.96),
-    collected: render("#3b4754", "#1b242e", 1.4, 0.48),
-    selected: render(meta.fill, "#ffffff", 2.4, 1),
+    normal: render(meta.fill, "#0b131c", 1.8, 0.96, meta.glyph),
+    collected: render(
+      "#102a28",
+      "#6fe3c6",
+      1.6,
+      1,
+      '<path d="M7.5 12.6 10.6 15.7 16.8 8.9" fill="none" stroke="#bff7ea" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>',
+    ),
+    selected: render(meta.fill, "#ffffff", 2.4, 1, meta.glyph),
   };
+}
+
+/** A found-state overlay for real Kuro icons: dark disc + mint check. */
+function collectedBadge(): HTMLImageElement {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.2" fill="#102a28" stroke="#6fe3c6" stroke-width="1.8"/>
+    <path d="M7.5 12.6 10.6 15.7 16.8 8.9" fill="none" stroke="#bff7ea" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+  return makeSvgImage(svg);
 }
 
 const iconCache = new Map<string, HTMLImageElement>();
 const fallbackCache = new Map<string, SpriteSet>();
 const failedIcons = new Set<string>();
-const watchedIcons = new Set<string>();
+let collectedIcon: HTMLImageElement | null = null;
+
+function foundSprite(): HTMLImageElement {
+  if (collectedIcon === null) collectedIcon = collectedBadge();
+  return collectedIcon;
+}
 
 /**
  * Return the cached Kuro icon when it is ready, ``null`` while it loads or
@@ -108,6 +188,11 @@ function loadIcon(src: string, onLoad: () => void): HTMLImageElement | null {
     image = new Image();
     image.src = src;
     iconCache.set(src, image);
+    image.addEventListener(
+      "error",
+      () => failedIcons.add(src),
+      { once: true },
+    );
   }
   if (image.complete) {
     if (image.naturalWidth > 0) return image;
@@ -117,15 +202,7 @@ function loadIcon(src: string, onLoad: () => void): HTMLImageElement | null {
     failedIcons.add(src);
     return null;
   }
-  if (!watchedIcons.has(src)) {
-    watchedIcons.add(src);
-    const settle = () => {
-      if (image.naturalWidth === 0) failedIcons.add(src);
-      onLoad();
-    };
-    image.addEventListener("load", settle, { once: true });
-    image.addEventListener("error", settle, { once: true });
-  }
+  whenImageSettles(image, onLoad);
   return null;
 }
 
@@ -142,10 +219,15 @@ export function getMarkerSprites(
   const fallbackKey = marker.category;
   let fallback = fallbackCache.get(fallbackKey);
   if (!fallback) {
-    fallback = buildFallbackSet(marker.category, onLoad);
+    fallback = buildFallbackSet(marker.category);
     fallbackCache.set(fallbackKey, fallback);
   }
-  if (!marker.icon) return fallback;
+  if (!marker.icon) {
+    whenImageSettles(fallback.normal, onLoad);
+    whenImageSettles(fallback.collected, onLoad);
+    whenImageSettles(fallback.selected, onLoad);
+    return fallback;
+  }
 
   // The appsample CDN serves one icon per marker type; older catalogs stored
   // a "<type>-pin" name, so fall back to the bare type when that file 404s.
@@ -158,10 +240,17 @@ export function getMarkerSprites(
     icon = loadIcon(source, onLoad);
     if (icon !== null) break;
   }
-  if (icon === null) return fallback;
+  if (icon === null) {
+    whenImageSettles(fallback.normal, onLoad);
+    whenImageSettles(fallback.collected, onLoad);
+    whenImageSettles(fallback.selected, onLoad);
+    return fallback;
+  }
+  const found = foundSprite();
+  whenImageSettles(found, onLoad);
   return {
     normal: icon,
-    collected: fallback.collected,
+    collected: found,
     selected: icon,
   };
 }

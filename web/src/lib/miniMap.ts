@@ -113,12 +113,18 @@ export function markersInBounds(
     .map((entry) => entry.marker);
 }
 
-/** Stable key for the visible marker set (region + rounded viewport). */
+/**
+ * Stable key for the visible marker set (region + rounded viewport).
+ *
+ * ``collected`` may be a count or the actual ids; passing the ids means
+ * toggling one marker on an already-collected count still refreshes the
+ * sprites (normally the marker set is cleared and rebuilt on every toggle).
+ */
 export function boundsKey(
   region: string,
   bounds: ChartBounds | null,
   count: number,
-  collected: number,
+  collected: number | Iterable<string>,
 ): string {
   if (!bounds) return `${region}:none:${count}:${collected}`;
   const step = 64;
@@ -129,7 +135,9 @@ export function boundsKey(
     Math.round(bounds.maxX / step),
     Math.round(bounds.maxY / step),
     count,
-    collected,
+    typeof collected === "number"
+      ? collected
+      : [...collected].sort().join(","),
   ].join(":");
 }
 

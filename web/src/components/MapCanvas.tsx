@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import { toLatLng } from "../lib/mapCoords";
-import { getMarkerSprites, type SpriteSet } from "../lib/markerSprites";
+import { drawFoundBadge, getMarkerSprites, type SpriteSet } from "../lib/markerSprites";
 import type { MapMarker, TrackState } from "../lib/types";
 
 const MAX_VISIBLE_MARKERS = 700;
@@ -40,10 +40,12 @@ const TYPE_PRIORITY: Record<string, number> = {
 class SpriteCircleMarker extends L.CircleMarker {
   sprite: HTMLImageElement | null = null;
   spriteSize = 24;
+  spriteFound = false;
 
-  setSprite(sprite: HTMLImageElement, size: number) {
+  setSprite(sprite: HTMLImageElement, size: number, found = false) {
     this.sprite = sprite;
     this.spriteSize = size;
+    this.spriteFound = found;
     this.redraw();
   }
 
@@ -55,7 +57,18 @@ class SpriteCircleMarker extends L.CircleMarker {
       // appsample pins anchor bottom-centre (iconSize 28x28, anchor [14,28]);
       // draw the sprite so its tip sits on the map coordinate.
       const half = this.spriteSize / 2;
+      ctx.save();
+      if (this.spriteFound) ctx.globalAlpha *= 0.42;
       ctx.drawImage(this.sprite, point.x - half, point.y - this.spriteSize, this.spriteSize, this.spriteSize);
+      ctx.restore();
+      if (this.spriteFound) {
+        drawFoundBadge(
+          ctx,
+          point.x + half - this.spriteSize * 0.14,
+          point.y - this.spriteSize + this.spriteSize * 0.12,
+          Math.max(10, this.spriteSize * 0.46),
+        );
+      }
       return;
     }
     const proto = L.CircleMarker.prototype as unknown as { _updatePath?: () => void };
@@ -155,6 +168,10 @@ export function MapCanvas({
   >(new Map());
   const rendererRef = useRef<L.Canvas | null>(null);
   const compactMarkersRef = useRef(false);
+  const refreshFrameRef = useRef<number | null>(null);
+  const applyMarkerSpriteRef = useRef<
+    (marker: SpriteCircleMarker, id: string, category: string) => void
+  >(() => {});
   const [mapVersion, setMapVersion] = useState(0);
 
   // Latest-value refs let the per-marker style updates avoid rebuilding 8k+
@@ -176,20 +193,33 @@ export function MapCanvas({
   const applyMarkerSprite = useCallback((marker: SpriteCircleMarker, id: string, category: string) => {
     const meta = markerMetaRef.current.get(id) ?? { category };
     const sprites: SpriteSet = getMarkerSprites(meta, () => {
-      for (const item of markerRefsRef.current.values()) item.redraw();
+      // An icon finished loading: re-apply the sprites once on the next frame
+      // so markers still showing the placeholder switch to the real icon.
+      if (refreshFrameRef.current !== null) return;
+      refreshFrameRef.current = requestAnimationFrame(() => {
+        refreshFrameRef.current = null;
+        for (const [otherId, item] of markerRefsRef.current.entries()) {
+          const otherMeta = markerMetaRef.current.get(otherId);
+          if (otherMeta) {
+            applyMarkerSpriteRef.current(item, otherId, otherMeta.category);
+          }
+        }
+      });
     });
     const compact = compactMarkersRef.current;
+    const found = collectedRef.current.has(id);
     if (selectedRef.current === id) {
       marker.setRadius(16);
-      marker.setSprite(sprites.selected, 34);
-    } else if (collectedRef.current.has(id)) {
+      marker.setSprite(sprites.selected, 34, found);
+    } else if (found) {
       marker.setRadius(compact ? 6 : 9);
-      marker.setSprite(sprites.collected, compact ? 12 : 18);
+      marker.setSprite(sprites.normal, compact ? 16 : 24, true);
     } else {
       marker.setRadius(compact ? 8 : 13);
       marker.setSprite(sprites.normal, compact ? 18 : 28);
     }
   }, []);
+  applyMarkerSpriteRef.current = applyMarkerSprite;
 
   useEffect(() => {
     onManualPanRef.current = onManualPan;
@@ -327,6 +357,10 @@ export function MapCanvas({
       }
       if (readoutFrame !== null) {
         cancelAnimationFrame(readoutFrame);
+      }
+      if (refreshFrameRef.current !== null) {
+        cancelAnimationFrame(refreshFrameRef.current);
+        refreshFrameRef.current = null;
       }
       liveMarkerRef.current = null;
       markerLayerRef.current = null;

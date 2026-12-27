@@ -15,7 +15,7 @@ import {
   matchOnMap,
   playerTargetChart,
 } from "../lib/mapMatch";
-import { getMarkerSprites } from "../lib/markerSprites";
+import { drawFoundBadge, getMarkerSprites } from "../lib/markerSprites";
 import { markerIconSize } from "../lib/markerSize";
 import { useWindowDrag } from "../hooks/useWindowDrag";
 import {
@@ -66,10 +66,12 @@ class SafeCanvas extends L.Canvas {
 class SpriteMarker extends L.CircleMarker {
   sprite: HTMLImageElement | null = null;
   spriteSize = 22;
+  spriteFound = false;
 
-  setSprite(sprite: HTMLImageElement, size: number) {
+  setSprite(sprite: HTMLImageElement, size: number, found = false) {
     this.sprite = sprite;
     this.spriteSize = size;
+    this.spriteFound = found;
     this.redraw();
   }
 
@@ -81,7 +83,18 @@ class SpriteMarker extends L.CircleMarker {
     if (ctx && point && this.sprite && this.sprite.complete && this.sprite.naturalWidth > 0) {
       const half = this.spriteSize / 2;
       // Pins anchor bottom-centre: draw so the tip sits on the coordinate.
+      ctx.save();
+      if (this.spriteFound) ctx.globalAlpha *= 0.42;
       ctx.drawImage(this.sprite, point.x - half, point.y - this.spriteSize, this.spriteSize, this.spriteSize);
+      ctx.restore();
+      if (this.spriteFound) {
+        drawFoundBadge(
+          ctx,
+          point.x + half - this.spriteSize * 0.14,
+          point.y - this.spriteSize + this.spriteSize * 0.12,
+          Math.max(8, this.spriteSize * 0.46),
+        );
+      }
       return;
     }
     const proto = L.CircleMarker.prototype as unknown as { _updatePath?: () => void };
@@ -167,7 +180,7 @@ export function OverlayHud() {
   const desktopPort = useDesktopPort();
   const wsUrl = useMemo(() => resolveOverlayWsUrl(desktopPort), [desktopPort]);
   const { payload, status } = useTrackerSocket(wsUrl);
-  const { collected } = useCollected();
+  const { collected, toggle } = useCollected();
   const [regions, setRegions] = useState<MapRegion[]>([]);
   const [regionId, setRegionId] = useState<string | null>(null);
   const [markersLoad, setMarkersLoad] = useState<{
@@ -191,6 +204,8 @@ export function OverlayHud() {
   manualRef.current = manual;
   const collectedRef = useRef(collected);
   collectedRef.current = collected;
+  const toggleRef = useRef(toggle);
+  toggleRef.current = toggle;
 
   const mapForSource = useMemo(() => buildMapForSource(regions), [regions]);
 
@@ -325,6 +340,36 @@ export function OverlayHud() {
     lastNearKey.current = "";
     setZoomLevel(map.getZoom());
     map.on("dragstart", noteManual);
+    // Clicking a visible marker marks/unmarks it as collected. The canvas
+    // markers are non-interactive, so hit-test the drawn sprites instead.
+    map.on("click", (event: L.LeafletMouseEvent) => {
+      const point = event.containerPoint;
+      let bestId: string | null = null;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      spritesRef.current.forEach((sprite, id) => {
+        const markerPoint = map.latLngToContainerPoint(sprite.getLatLng());
+        const half = sprite.spriteSize / 2;
+        // Sprites are anchored bottom-centre; hit-test the whole drawn icon
+        // (plus a small margin) instead of only the tip coordinate.
+        if (
+          point.x < markerPoint.x - half - 2 ||
+          point.x > markerPoint.x + half + 2 ||
+          point.y < markerPoint.y - sprite.spriteSize - 2 ||
+          point.y > markerPoint.y + 2
+        ) {
+          return;
+        }
+        const distance = Math.hypot(
+          point.x - markerPoint.x,
+          point.y - (markerPoint.y - half),
+        );
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestId = id;
+        }
+      });
+      if (bestId !== null) toggleRef.current(bestId);
+    });
     // A wheel/pinch is a user gesture; programmatic setView is not.
     map.on("zoomstart", (event: L.LeafletEvent) => {
       if (isUserZoomEvent(event)) noteManual();
@@ -445,7 +490,7 @@ export function OverlayHud() {
     const markers = markersRef.current;
     const visible = markersInBounds(markers, bounds);
     const collectedNow = collectedRef.current;
-    const key = boundsKey(activeRegionRef.current.region, bounds, visible.length, collectedNow.size);
+    const key = boundsKey(activeRegionRef.current.region, bounds, visible.length, collectedNow);
     if (key === lastNearKey.current) return;
     lastNearKey.current = key;
     layer.clearLayers();
@@ -461,19 +506,21 @@ export function OverlayHud() {
         opacity: 0,
         interactive: false,
       });
-      const sprites = getMarkerSprites(marker, () => {
+      const paint = () => {
+        const sprites = getMarkerSprites(marker, onSpriteLoad);
+        const isCollected = collectedRef.current.has(marker.id);
+        const size = markerIconSize(map.getZoom(), map.getMaxZoom());
+        // Use the real marker icon in both states; found marks are dimmed
+        // and get the same mint check badge as on the main map.
+        spriteMarker.setSprite(sprites.normal, size, isCollected);
+      };
+      const onSpriteLoad = () => {
         // An icon may finish loading after the chart switched; only redraw
         // markers that are still attached to a live map.
-        if ((spriteMarker as unknown as { _map?: L.Map | null })._map) {
-          spriteMarker.redraw();
-        }
-      });
-      const isCollected = collectedNow.has(marker.id);
-      const size = markerIconSize(map.getZoom(), map.getMaxZoom());
-      spriteMarker.setSprite(
-        isCollected ? sprites.collected : sprites.normal,
-        isCollected ? Math.round(size * 0.66) : size,
-      );
+        if (!(spriteMarker as unknown as { _map?: L.Map | null })._map) return;
+        paint();
+      };
+      paint();
       spriteMarker.addTo(layer);
       spritesRef.current.set(marker.id, spriteMarker);
     }

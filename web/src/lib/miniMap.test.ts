@@ -139,6 +139,14 @@ describe("boundsKey", () => {
   it("has a stable value without bounds", () => {
     expect(boundsKey("main", null, 0, 0)).toBe("main:none:0:0");
   });
+
+  it("tracks the exact collected ids, not only their count", () => {
+    const bounds = { minX: 0, minY: 0, maxX: 64, maxY: 64 };
+    const first = boundsKey("main", bounds, 3, new Set(["1:1", "1:2"]));
+    const second = boundsKey("main", bounds, 3, new Set(["1:1", "1:3"]));
+    expect(first).not.toBe(second);
+    expect(boundsKey("main", bounds, 3, ["1:2", "1:1"])).toBe(first);
+  });
 });
 
 describe("markerIconSize", () => {

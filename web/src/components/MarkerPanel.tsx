@@ -235,12 +235,16 @@ export function MarkerPanel({
                   onClick={() => onSelect(isSelected ? null : marker.id)}
                 >
                   <span className="index__mark" aria-hidden="true">
-                    <span className="index__diamond" />
-                    <span className="index__check">✓</span>
+                    {isCollected ? (
+                      <span className="index__found">✓</span>
+                    ) : (
+                      <span className="index__diamond" />
+                    )}
                   </span>
                   <span className="index__text">
                     <span className="index__name">{marker.name}</span>
                     <span className="index__sub">
+                      {isCollected ? "Found · " : ""}
                       {marker.group ?? marker.category} · E {roundCoord(marker.x)} · S {roundCoord(marker.y)}
                     </span>
                   </span>
