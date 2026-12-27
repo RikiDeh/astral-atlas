@@ -92,12 +92,32 @@ def stage_icons(source_dir: Path, target_root: Path) -> None:
         shutil.copy2(source, target)
 
 
+def build_environment_note(bundle: Path, min_glibc: str | None, arch: str) -> str:
+    """Honest one-line description of how the archive was really built."""
+    info = build_bundle.read_build_info(bundle)
+    python_version = info.get("python") if isinstance(info.get("python"), str) else ""
+    container = bool(info.get("container"))
+    glibc = min_glibc or (info.get("glibc") if isinstance(info.get("glibc"), str) else None)
+    if container and glibc == "2.36":
+        py = python_version or "3.11"
+        return f"Built inside Debian 12 (glibc 2.36, CPython {py}) for {arch}."
+    if glibc:
+        py = f", CPython {python_version}" if python_version else ""
+        return (
+            f"Built for {arch}{py} against glibc {glibc} (host build); this archive "
+            f"requires glibc >= {glibc} (see MIN_GLIBC)."
+        )
+    py = f", CPython {python_version}" if python_version else ""
+    return f"Built for {arch}{py}."
+
+
 def stage_release(
     stage: Path,
     *,
     bundle: Path,
     version: str,
     root: Path = ROOT,
+    arch: str = "x86_64",
 ) -> None:
     """Populate the top-level release directory."""
     if stage.exists():
@@ -109,10 +129,19 @@ def stage_release(
         install_script = INSTALL_SCRIPT
     shutil.copy2(install_script, stage / "install.sh")
     (stage / "install.sh").chmod(0o755)
+    min_glibc = build_bundle.min_glibc_version(stage / BUNDLE_NAME)
+    if min_glibc:
+        (stage / "MIN_GLIBC").write_text(f"{min_glibc}\n", encoding="utf-8")
     readme = root / "packaging" / "README-RELEASE.txt"
     if not readme.is_file():
         readme = RELEASE_README
-    shutil.copy2(readme, stage / "README.txt")
+    note = build_environment_note(bundle, min_glibc, arch)
+    readme_text = readme.read_text(encoding="utf-8")
+    if "{{BUILD_INFO}}" in readme_text:
+        readme_text = readme_text.replace("{{BUILD_INFO}}", note)
+    else:
+        readme_text = readme_text.rstrip("\n") + "\n" + note + "\n"
+    (stage / "README.txt").write_text(readme_text, encoding="utf-8")
     (stage / "VERSION").write_text(f"{version}\n", encoding="utf-8")
     license_file = root / "LICENSE"
     if license_file.is_file():
@@ -179,6 +208,7 @@ def container_build_script(*, skip_smoke: bool) -> str:
         "set -eu; "
         "python3 -m venv /tmp/venv; "
         "/tmp/venv/bin/pip install -e '.[desktop,bundle]'; "
+        "ASTRAL_CONTAINER_BUILD=1 "
         f"/tmp/venv/bin/python scripts/build_bundle.py --no-web-build{smoke}"
     )
 
@@ -189,7 +219,7 @@ def build_bundle_in_container(
     runtime: str | None = None,
     skip_smoke: bool = False,
 ) -> Path:
-    """Build the bundle in Debian 12 so it needs only glibc >= 2.36."""
+    """Build the bundle in Debian 12 so it needs only glibc >= 2.36 (recorded in build-info)."""
     try:
         exe = runtime or find_container_runtime()
     except SystemExit as exc:
@@ -298,7 +328,7 @@ def build_release(
     stage_parent = Path(tempfile.mkdtemp(prefix="stage-", dir=work))
     try:
         stage = stage_parent / basename
-        stage_release(stage, bundle=bundle, version=version, root=root)
+        stage_release(stage, bundle=bundle, version=version, root=root, arch=arch)
         if verify_stage:
             problems = release_layout_problems(stage)
             if problems:
@@ -307,11 +337,14 @@ def build_release(
     finally:
         shutil.rmtree(stage_parent, ignore_errors=True)
 
+    min_glibc = build_bundle.min_glibc_version(bundle)
     print("\nRilis Linux siap:")
     print(f"  arsip   : {archive}")
     print(f"  ukuran  : {human_size(archive.stat().st_size)}")
     print(f"  sha256  : {digest}")
     print(f"  checksum: {checksum}")
+    if min_glibc:
+        print(f"  glibc   : >= {min_glibc} (lihat MIN_GLIBC di dalam arsip)")
     print("\nPasang di mesin target:")
     print(f"  tar -xzf {archive.name}")
     print(f"  cd {basename} && ./install.sh")

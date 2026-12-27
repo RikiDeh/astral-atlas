@@ -1,0 +1,104 @@
+name: Release Windows bundle
+
+# Builds the Windows x86_64 onedir bundle (.zip + .sha256) on a tag push (v*)
+# or manually. The bundle is built natively on windows-latest (PyInstaller is
+# not cross-compiled): the spec embeds pywebview's WinForms/WebView2 DLLs and
+# mss, plus optional bettercam (DXGI) when it installs on the runner.
+#
+# Git-ignored runtime assets are fetched fresh from public sources:
+#   * OCR model      scripts/fetch_ctc_model.py            (1 MB, GPL-3.0, IMAO)
+#   * chart manifests + masks  from the appsample pipeline  (small)
+#   * built UI       web/dist + tiles/markers/icons         (~88 MB)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label (default: from tracker/__init__.py)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows x86_64 bundle
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,desktop,bundle]"
+
+      - name: Install optional DXGI capture (bettercam)
+        shell: bash
+        continue-on-error: true
+        run: pip install bettercam
+
+      - name: Fetch runtime assets (OCR model, chart manifests, UI tiles)
+        shell: bash
+        run: |
+          python scripts/fetch_ctc_model.py
+          python scripts/import_kuro_assets.py --region all --workers 8
+          python scripts/update_appsample_assets.py --run
+          cd web && npm ci && npm run build
+
+      - name: Build Windows bundle and zip
+        shell: bash
+        run: python scripts/build_bundle.py --no-web-build --windows-zip
+
+      - name: Smoke test the archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Get-ChildItem dist -Filter 'astral-atlas-*-windows-x86_64.zip' | Select-Object -First 1
+          if (-not $archive) { throw 'Windows zip not found' }
+          $expected = ((Get-Content "$($archive.FullName).sha256") -split '\s+')[0]
+          $actual = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected.ToLower()) { throw 'SHA-256 mismatch' }
+          $tmp = Join-Path $env:RUNNER_TEMP 'astral-windows-smoke'
+          Expand-Archive -Path $archive.FullName -DestinationPath $tmp -Force
+          & "$tmp\AstralAtlas\AstralAtlas.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'AstralAtlas.exe --version failed' }
+          & "$tmp\AstralAtlas\AstralAtlas.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'AstralAtlas.exe --help failed' }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: astral-atlas-windows-x86_64
+          path: |
+            dist/astral-atlas-*-windows-x86_64.zip
+            dist/astral-atlas-*-windows-x86_64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/astral-atlas-*-windows-x86_64.zip
+            dist/astral-atlas-*-windows-x86_64.zip.sha256
+          generate_release_notes: true

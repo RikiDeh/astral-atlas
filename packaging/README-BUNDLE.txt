@@ -25,8 +25,10 @@ Not included:
   game map images/caches (assets/maps, assets/appsample_cache/charts)
   RapidOCR fallback (the CTC model is used)
 
-This bundle is built in Debian 12 (glibc >= 2.36, CPython 3.11) by
-scripts/build_release.py, so it is not tied to the build host's newer glibc.
+This bundle is built by scripts/build_bundle.py (the Linux release uses a
+Debian 12 container for glibc >= 2.36). The exact builder platform, Python
+version, glibc and whether it came from the container are recorded in
+_internal/build-info.json (release archives also ship MIN_GLIBC).
 
 System dependencies that are NOT bundled:
   * Native window: either WebKitGTK 4.1 + PyGObject for the frozen Python, or

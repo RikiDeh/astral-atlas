@@ -14,9 +14,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from tracker import control, overlay, visibility
 from tracker.capture import grim_backend
 from tracker.capture.grim_backend import GrimBackend
+
+linux_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="LD_LIBRARY_PATH isolation is Linux/PyInstaller only"
+)
 
 
 def _frozen_env(monkeypatch, tmp_path: Path) -> None:
@@ -38,6 +44,7 @@ def _recording_run(monkeypatch, module, stdout: str | bytes = "[]") -> list[dict
     return calls
 
 
+@linux_only
 def test_grim_monitor_query_uses_clean_env(monkeypatch, tmp_path) -> None:
     _frozen_env(monkeypatch, tmp_path)
     backend = GrimBackend()
@@ -49,6 +56,7 @@ def test_grim_monitor_query_uses_clean_env(monkeypatch, tmp_path) -> None:
     assert calls[0]["env"]["LD_LIBRARY_PATH"] == "/custom/lib"
 
 
+@linux_only
 def test_grim_grab_uses_clean_env(monkeypatch, tmp_path) -> None:
     _frozen_env(monkeypatch, tmp_path)
     backend = GrimBackend()
@@ -65,6 +73,7 @@ def test_grim_grab_uses_clean_env(monkeypatch, tmp_path) -> None:
     assert calls[0]["env"]["LD_LIBRARY_PATH"] == "/custom/lib"
 
 
+@linux_only
 def test_visibility_hyprctl_uses_clean_env(monkeypatch, tmp_path) -> None:
     _frozen_env(monkeypatch, tmp_path)
     monkeypatch.setattr(visibility.shutil, "which", lambda name: "/usr/bin/hyprctl")
@@ -73,6 +82,7 @@ def test_visibility_hyprctl_uses_clean_env(monkeypatch, tmp_path) -> None:
     assert calls[0]["env"]["LD_LIBRARY_PATH"] == "/custom/lib"
 
 
+@linux_only
 def test_overlay_hyprctl_uses_clean_env(monkeypatch, tmp_path) -> None:
     _frozen_env(monkeypatch, tmp_path)
     monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
@@ -82,6 +92,7 @@ def test_overlay_hyprctl_uses_clean_env(monkeypatch, tmp_path) -> None:
     assert calls[0]["env"]["LD_LIBRARY_PATH"] == "/custom/lib"
 
 
+@linux_only
 def test_control_hyprctl_uses_clean_env(monkeypatch, tmp_path) -> None:
     _frozen_env(monkeypatch, tmp_path)
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/hyprctl")
@@ -91,6 +102,7 @@ def test_control_hyprctl_uses_clean_env(monkeypatch, tmp_path) -> None:
     assert calls[0]["env"]["LD_LIBRARY_PATH"] == "/custom/lib"
 
 
+@linux_only
 def test_open_in_browser_prefers_clean_xdg_open(
     monkeypatch, tmp_path, desktop_script
 ) -> None:

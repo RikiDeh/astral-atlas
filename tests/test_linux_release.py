@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -16,6 +18,11 @@ from scripts.install_launcher import ICON_SIZES
 from tracker import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Linux release tests run bash install.sh and POSIX paths",
+)
 
 
 def _fake_bundle(target: Path) -> Path:
@@ -270,6 +277,43 @@ def test_build_release_archive_contents_and_checksum(tmp_path) -> None:
     assert list((tmp_path / "work").glob("stage-*")) == []
 
 
+def test_stage_release_records_min_glibc_and_host_build_note(tmp_path) -> None:
+    bundle = _fake_bundle(tmp_path)
+    elf = bundle / "_internal" / "libfake.so"
+    elf.parent.mkdir(parents=True, exist_ok=True)
+    elf.write_bytes(b"\x7fELF\x02\x01\x01" + b"\x00" * 32 + b"GLIBC_2.17\x00GLIBC_2.39\x00")
+    stage = tmp_path / "stage"
+    build_release.stage_release(
+        stage, bundle=bundle, version="9.9.9", root=ROOT, arch="x86_64"
+    )
+    assert (stage / "MIN_GLIBC").read_text(encoding="utf-8") == "2.39\n"
+    readme = (stage / "README.txt").read_text(encoding="utf-8")
+    assert "{{BUILD_INFO}}" not in readme
+    assert "requires glibc >= 2.39" in readme
+    assert "host build" in readme
+    assert not (stage / "MIN_GLIBC").is_dir()
+
+
+def test_stage_release_reports_container_debian_build(tmp_path) -> None:
+    bundle = _fake_bundle(tmp_path)
+    info = {
+        "platform": "linux",
+        "python": "3.11",
+        "glibc": "2.36",
+        "container": True,
+    }
+    (bundle / "_internal" / "build-info.json").write_text(
+        json.dumps(info), encoding="utf-8"
+    )
+    stage = tmp_path / "stage"
+    build_release.stage_release(
+        stage, bundle=bundle, version="9.9.9", root=ROOT, arch="x86_64"
+    )
+    assert not (stage / "MIN_GLIBC").exists()
+    readme = (stage / "README.txt").read_text(encoding="utf-8")
+    assert "Built inside Debian 12 (glibc 2.36, CPython 3.11) for x86_64." in readme
+
+
 def test_build_release_rejects_incomplete_bundle(tmp_path) -> None:
     bundle = tmp_path / "AstralAtlas"
     bundle.mkdir()
@@ -372,3 +416,4 @@ def test_without_host_fallback_container_failure_is_an_error(monkeypatch) -> Non
 def test_release_workflow_uses_host_fallback_flag() -> None:
     text = (ROOT / ".github" / "workflows" / "release-linux.yml").read_text(encoding="utf-8")
     assert "scripts/build_release.py --host-fallback" in text
+    assert "MIN_GLIBC" in text

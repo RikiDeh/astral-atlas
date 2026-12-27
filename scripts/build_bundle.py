@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build and smoke-test the Linux onedir bundle (PyInstaller).
+"""Build and smoke-test the onedir bundle (PyInstaller; Linux & Windows).
 
-The bundle is written to ``dist/AstralAtlas/`` (git-ignored). It embeds the
+The bundle is written to ``dist/AstralAtlas/`` (git-ignored); the executable
+is ``AstralAtlas`` on Linux and ``AstralAtlas.exe`` on Windows. It embeds the
 built web UI, the 1 MB CTC model, the small chart manifests/masks and the
-portal helper; game maps, caches and RapidOCR are not shipped.
+helper scripts; game maps, caches and RapidOCR are not shipped.
 
 Examples:
     python scripts/build_bundle.py
@@ -14,8 +15,11 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import mmap
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -40,8 +44,25 @@ MAPS = ROOT / "assets" / "appsample_cache" / "maps"
 BUNDLE_NAME = "AstralAtlas"
 INTERNAL = "_internal"
 
+
+def bundle_readme_name(platform_name: str | None = None) -> str:
+    """Packaging README template for ``platform_name`` (default: host)."""
+    name = sys.platform if platform_name is None else platform_name
+    return "README-WINDOWS.txt" if name.startswith("win") else "README-BUNDLE.txt"
+
+
+def executable_name(platform_name: str | None = None) -> str:
+    """Name of the bundle executable on ``platform_name`` (default: host)."""
+    name = sys.platform if platform_name is None else platform_name
+    return BUNDLE_NAME + (".exe" if name.startswith("win") else "")
+
+
+def required_layout(platform_name: str | None = None) -> tuple[str, ...]:
+    return (executable_name(platform_name), *REQUIRED_LAYOUT[1:])
+
+
 REQUIRED_LAYOUT = (
-    BUNDLE_NAME,
+    executable_name(),
     f"{INTERNAL}/web/dist/index.html",
     f"{INTERNAL}/web/dist/regions.json",
     f"{INTERNAL}/web/dist/markers/main.json",
@@ -109,7 +130,7 @@ def check_preconditions(root: Path = ROOT) -> dict[str, Path]:
         "model": root / "assets" / "models" / "coord_ctc_v1.onnx",
         "maps": root / "assets" / "appsample_cache" / "maps",
         "dist": root / "web" / "dist",
-        "readme": root / "packaging" / "README-BUNDLE.txt",
+        "readme": root / "packaging" / bundle_readme_name(),
     }
     for name in ("spec", "entry", "model", "readme"):
         if not paths[name].is_file():
@@ -163,8 +184,9 @@ def run_pyinstaller(
     print("+ " + " ".join(command), flush=True)
     subprocess.run(command, cwd=str(root), env=env, check=True)
     bundle = dist_dir / BUNDLE_NAME
-    if not (bundle / BUNDLE_NAME).is_file():
-        raise SystemExit(f"PyInstaller selesai tetapi executable tidak ada: {bundle / BUNDLE_NAME}")
+    exe = bundle / executable_name()
+    if not exe.is_file():
+        raise SystemExit(f"PyInstaller selesai tetapi executable tidak ada: {exe}")
     return bundle
 
 
@@ -176,14 +198,17 @@ def copy_runtime_assets(bundle: Path, root: Path) -> None:
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(root / "web" / "dist", target)
-    shutil.copy2(root / "packaging" / "README-BUNDLE.txt", bundle / "README.txt")
+    readme = root / "packaging" / bundle_readme_name()
+    if not readme.is_file():
+        readme = root / "packaging" / "README-BUNDLE.txt"
+    shutil.copy2(readme, bundle / "README.txt")
 
 
 def verify_layout(bundle: Path) -> list[str]:
     """Check the files runtime path resolution needs; return problems."""
     missing = [
         str(bundle / relative)
-        for relative in REQUIRED_LAYOUT
+        for relative in required_layout()
         if not (bundle / relative).exists()
     ]
     for relative in FORBIDDEN_LAYOUT:
@@ -258,7 +283,7 @@ def smoke_headless(exe: Path, bundle: Path, timeout: float = 45.0) -> None:
         shutil.copytree(bundle, copied, symlinks=True)
         port = free_port()
         process = subprocess.Popen(
-            [str(copied / BUNDLE_NAME), "--headless", "--port", str(port)],
+            [str(copied / executable_name()), "--headless", "--port", str(port)],
             cwd=str(temp_path),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -302,7 +327,7 @@ def smoke_headless(exe: Path, bundle: Path, timeout: float = 45.0) -> None:
             if status != 200 or json.loads(raw).get("trackerPort") != 8765:
                 raise SystemExit("smoke: app-config.json salah")
             print(
-                "smoke: bundle dari /tmp menyajikan UI, 15 region, marker, tile WebP, ikon",
+                "smoke: bundle dari folder sementara menyajikan UI, 15 region, marker, tile WebP, ikon",
                 flush=True,
             )
         finally:
@@ -325,7 +350,93 @@ def bundle_report(bundle: Path) -> None:
         path = internal / name
         if path.exists():
             print(f"  {name:14s}: {human_size(dir_size(path) if path.is_dir() else path.stat().st_size)}")
-    print(f"  exe  : {bundle / BUNDLE_NAME}")
+    print(f"  exe  : {bundle / executable_name()}")
+
+
+def windows_archive_basename(version: str, arch: str = "x86_64") -> str:
+    return f"astral-atlas-{version}-windows-{arch}"
+
+
+def package_windows_zip(
+    bundle: Path, output_dir: Path, version: str, arch: str = "x86_64"
+) -> tuple[Path, Path]:
+    """Zip a Windows onedir bundle with a SHA-256 checksum next to it."""
+    base = windows_archive_basename(version, arch)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    archive = Path(
+        shutil.make_archive(
+            str(output_dir / base),
+            "zip",
+            root_dir=bundle.parent,
+            base_dir=bundle.name,
+        )
+    )
+    digest = hashlib.sha256()
+    with archive.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    checksum = output_dir / f"{archive.name}.sha256"
+    checksum.write_text(f"{digest.hexdigest()}  {archive.name}\n", encoding="utf-8")
+    return archive, checksum
+
+
+_GLIBC_SYMBOL = re.compile(rb"GLIBC_(\d+)\.(\d+)")
+
+
+def min_glibc_version(bundle: Path) -> str | None:
+    """Highest ``GLIBC_x.y`` symbol version referenced by ELF files in a bundle.
+
+    This is what the release archive really requires, independent of which
+    builder image or host produced it. Returns None when no ELF binaries are
+    present (e.g. a Windows bundle or fake test bundle).
+    """
+    best = (0, 0)
+    for entry in bundle.rglob("*"):
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        try:
+            with entry.open("rb") as handle:
+                if handle.read(4) != b"\x7fELF":
+                    continue
+            if entry.stat().st_size == 0:
+                continue
+            with entry.open("rb") as handle, mmap.mmap(
+                handle.fileno(), 0, access=mmap.ACCESS_READ
+            ) as mapped:
+                for match in _GLIBC_SYMBOL.finditer(mapped):
+                    version = (int(match.group(1)), int(match.group(2)))
+                    if version > best:
+                        best = version
+        except (OSError, ValueError):
+            continue
+    if best == (0, 0):
+        return None
+    return f"{best[0]}.{best[1]}"
+
+
+def write_build_info(bundle: Path, *, container: bool | None = None) -> dict:
+    """Record what really built this bundle (platform, Python, glibc)."""
+    if container is None:
+        container = os.environ.get("ASTRAL_CONTAINER_BUILD") == "1"
+    info = {
+        "platform": sys.platform,
+        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        "glibc": min_glibc_version(bundle),
+        "container": bool(container),
+    }
+    target = bundle / INTERNAL / "build-info.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    return info
+
+
+def read_build_info(bundle: Path) -> dict:
+    """Read ``_internal/build-info.json`` if present ({} otherwise)."""
+    try:
+        data = json.loads((bundle / INTERNAL / "build-info.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -362,11 +473,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="build with a console window (debugging on Windows/terminal)",
     )
+    parser.add_argument(
+        "--windows-zip",
+        action="store_true",
+        help="after building, package a .zip + .sha256 for Windows releases",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.windows_zip and not sys.platform.startswith("win"):
+        raise SystemExit(
+            "--windows-zip hanya untuk build bundle di Windows (bukan cross-build dari "
+            f"{sys.platform}); jalankan di Windows atau pakai CI Windows."
+        )
     paths = check_preconditions()
     build_web(ROOT, build=not args.no_web_build, install=not args.no_npm_install)
     dist_dir = args.output_dir.resolve()
@@ -380,15 +501,22 @@ def main(argv: list[str] | None = None) -> int:
         console=args.console,
     )
     copy_runtime_assets(bundle, ROOT)
+    write_build_info(bundle)
     missing = verify_layout(bundle)
     if missing:
         raise SystemExit("Bundle tidak lengkap:\n  " + "\n  ".join(missing))
     bundle_report(bundle)
     if not args.skip_smoke:
-        exe = bundle / BUNDLE_NAME
+        exe = bundle / executable_name()
         smoke_help(exe)
         smoke_tracker_offline(exe, ROOT)
         smoke_headless(exe, bundle)
+    if args.windows_zip:
+        from tracker import __version__
+
+        archive, checksum = package_windows_zip(bundle, dist_dir, __version__)
+        print(f"windows zip : {archive} ({human_size(archive.stat().st_size)})")
+        print(f"checksum    : {checksum}")
     print("OK")
     return 0
 

@@ -43,7 +43,7 @@ Uninstall:
 
 Options: ./install.sh --help
 
-Built inside Debian 12 (glibc 2.36, CPython 3.11) for x86_64. The bundle
-contains third-party game marker/tile assets for personal use; see the
-project's docs/ASSETS.md and docs/INSTALL.md. No game memory, injection, or
-input automation is used — capture is passive screen capture + OCR.
+{{BUILD_INFO}} The bundle contains third-party game marker/tile assets for
+personal use; see the project's docs/ASSETS.md and docs/INSTALL.md. No game
+memory, injection, or input automation is used — capture is passive screen
+capture + OCR.
