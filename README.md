@@ -21,14 +21,17 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
   - **Bundle Linux onedir (PyInstaller):** `scripts/build_bundle.py` membangun `dist/AstralAtlas/` (510 MB / 536 MB blok disk) berisi UI `web/dist`, model CTC 1 MB, manifest/mask chart, dan helper portal; tanpa `assets/maps`, cache chart appsample, atau RapidOCR. Diuji dari salinan `/tmp`: `--help`, `--run-tracker --help`, HTTP headless (15 region, marker, tile WebP, ikon), OCR offline -> `LOCKED mengzhou`, jendela WebKitGTK terbuka, dan backend `mss` start.
   - **X11 `mss` live:** diuji di sesi X11 nyata (Xwayland rootful + jendela GTK): `capture_test.py --backend mss` menangkap frame 1828×513 dalam 2,5–6 ms, dan `--output <nama-monitor>` memilih monitor.
   - **Multi-monitor live:** dengan output virtual Hyprland kedua, `game_visible` mendeteksi game di monitor lain, `grim`/`mss` berpindah monitor (`select_output`), dan OCR mengikuti resolusi monitor baru.
-  - **Overlay mini-map always-on-top (opsional):** `--overlay` atau tombol **Show overlay** di panel kiri membuka mini-map 360×400 (frameless) di kanan-atas monitor game yang mengikuti pemain: chart pindah otomatis, peta berpusat pada posisi live, marker viewport + ikon asli + live pin, drag/pan/zoom/resize, bar state/koordinat/confidence. Di Hyprland otomatis di-float/di-pin di atas game, dan mode **click-through** meneruskan input ke game. Penempatan/pin/click-through untuk Windows/X11/Wayland lain masih target (lihat [`docs/PORTABILITY.md`](docs/PORTABILITY.md)). `?overlay=1` merender mini-map itu.
+  - **Overlay mini-map always-on-top (opsional):** `--overlay` atau tombol **Show overlay** di panel kiri membuka mini-map 360×400 (frameless) di kanan-atas monitor game yang mengikuti pemain: chart pindah otomatis, peta berpusat pada posisi live, marker viewport + ikon asli + live pin, drag/pan/zoom/resize, bar state/koordinat/confidence. Di Hyprland otomatis di-float/di-pin di atas game, dan mode **click-through** meneruskan input ke game. Di X11/Windows posisi memakai `window.move` + keep-above (click-through Windows `WS_EX_LAYERED | WS_EX_TRANSPARENT`, sudah ada di kode + unit test); di Wayland non-Hyprland overlay memakai posisi default dan `status.placement: "default"` dilaporkan jujur di UI. Belum diuji live di Windows/X11 desktop nyata (lihat [`docs/PORTABILITY.md`](docs/PORTABILITY.md)). `?overlay=1` merender mini-map itu.
   - **Ultrawide:** HUD di layar 21:9/32:9 terbaca baik saat game full-width maupun pillarbox 16:9/16:10/4:3 (band HUD melebar dan reader memindai offset pillarbox).
   - **Hotkey global & quick-mark:** tombol `Q` menandai/membatalkan marker terdekat dari posisi live (radius mengikuti lebar chart) dengan toast singkat. Hotkey global lintas platform tanpa edit config: `Alt + Q` quick-mark, `Alt + M` toggle overlay, `Alt + C` toggle click-through, **bisa diubah dari panel HUD overlay** dan tersimpan di data aplikasi. Backend dipilih otomatis dengan fallback berlapis: Linux evdev pasif `/dev/input` (tanpa grab, diuji live), X11 XRecord → `XGrabKey`, Wayland portal `GlobalShortcuts`, Hyprland bind runtime non-consuming via `hyprctl eval` (fast-path, dibersihkan saat keluar), Windows Raw Input → `RegisterHotKey`. Backend aktif, hotkey terdaftar, dan alasan fallback/bentrok tampil di panel overlay dan `--doctor`; `--no-hotkeys` mematikan hotkey global.
   - **Alur update aset + lisensi:** `scripts/update_appsample_assets.py` menyegarkan metadata appsample dari sumber publik dan bisa menjalankan seluruh pipeline; rincian sumber/lisensi ada di `docs/ASSETS.md`.
   - **Distribusi Linux (siap dipakai orang lain):** `scripts/build_release.py`
     membangun bundle portabel di Debian 12 (glibc 2.36, CPython 3.11) lalu
     mengemasnya menjadi `astral-atlas-0.7.0-linux-x86_64.tar.gz` (+ `.sha256`,
-    ~199 MB) berisi `AstralAtlas/`, `install.sh`, ikon, README, dan `VERSION`.
+    ~199 MB) berisi `AstralAtlas/`, `install.sh`, ikon, README, `VERSION`, dan
+    `MIN_GLIBC`. Bila build jatuh ke `--host-fallback`, `MIN_GLIBC` dan README
+    melaporkan glibc host yang sebenarnya lewat `_internal/build-info.json`
+    (bukan janji 2.36 tetap).
     `packaging/install.sh` memasang tanpa root ke `~/.local/opt/astral-atlas`,
     wrapper `~/.local/bin/astral-atlas`, `.desktop`, dan ikon hicolor; upgrade
     mempertahankan data di `~/.local/share/astral-atlas`, `--uninstall`/`--purge`
@@ -41,7 +44,7 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
     (`tracker/paths.py:system_env`). Kode berlisensi MIT (`LICENSE`); CI +
     rilis GitHub ada di `.github/workflows/`. Panduan pengguna:
     `docs/INSTALL.md`.
-  - **Windows:** backend `bettercam`/`mss` sudah punya unit test (normalisasi BGRA, kotak region inklusif), tetapi live test Windows tetap ditunda karena tidak ada mesin Windows.
+  - **Windows:** backend `bettercam`/`mss`, hotkey Raw Input/`RegisterHotKey`, deteksi `EnumWindows`/`EnumDisplayMonitors`, penempatan/pin + click-through + DPI Per-Monitor-V2 overlay, spec bundle + `--windows-zip` (`packaging/README-WINDOWS.txt`), dan workflow `release-windows.yml` sudah ada di kode + unit test. CI `windows-latest` ikut menjalankan `ruff` + `pytest`. Live test Windows (termasuk build `.exe` nyata dan DPI 125%/150%) tetap ditunda karena tidak ada mesin Windows.
 
 **Anggaran CPU (terukur, 1 thread OpenCV):** OCR CTC ~4 ms/frame; idle server desktop ~0.2 ms/3 s.
 
@@ -103,6 +106,9 @@ python scripts/build_bundle.py             # -> dist/AstralAtlas/ (git-ignored)
 # Arsip rilis portabel (default: build di container Debian 12 via Podman/Docker)
 python scripts/build_release.py            # -> dist/astral-atlas-<versi>-linux-<arch>.tar.gz
 python scripts/build_release.py --no-build-bundle   # pakai dist/AstralAtlas yang ada
+
+# Bundle Windows (harus dijalankan di Windows)
+python scripts/build_bundle.py --windows-zip   # -> dist/astral-atlas-<versi>-windows-x86_64.zip
 ```
 
 - Launcher memasang `~/.local/share/applications/astral-atlas.desktop` dan ikon

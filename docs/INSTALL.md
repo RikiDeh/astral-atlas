@@ -17,7 +17,7 @@ dipasang lewat package manager distro.
 
 | Kebutuhan | Wajib? | Arch / CachyOS | Debian / Ubuntu | Fedora | openSUSE |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| glibc ≥ 2.36 (Debian 12+, Ubuntu 22.04+, Fedora 36+) | ya | — | — | — | — |
+| glibc ≥ 2.36 (cek `MIN_GLIBC` di arsip; build host bisa lebih baru) | ya | — | — | — | — |
 | Jendela native (WebKitGTK 4.1 + PyGObject) | disarankan | `webkit2gtk-4.1 python-gobject` | `gir1.2-webkit2-4.1 python3-gi` | `webkit2gtk4.1 python3-gobject` | `webkit2gtk4.1 python3-gobject-Gtk` |
 | Capture Wayland wlroots/Hyprland (`grim`) | ya untuk Wayland | `grim` | `grim` | `grim` | `grim` |
 | `hyprctl` (hanya Hyprland, untuk gate + pilih monitor) | opsional | `hyprland` | `hyprland` | `hyprland` | — |
@@ -158,10 +158,10 @@ game, injeksi DLL, input automation, atau hook.
 | :--- | :--- |
 | `WebKitGTK/PyGObject tidak ditemukan` | Pasang paket WebKitGTK + PyGObject (tabel di atas), lalu jalankan `astral-atlas --doctor`. Sementara itu pakai `astral-atlas --browser`. |
 | Jendela tidak muncul saat dibuka dari menu | Jalankan `astral-atlas` dari terminal untuk melihat pesan; atau `astral-atlas --doctor`. Bila `notify-send` terpasang, kegagalan juga muncul sebagai notifikasi. |
-| `--overlay` tidak muncul | Overlay butuh jendela native (pywebview atau helper WebKitGTK); di mode `--browser` overlay memang tidak tersedia. Di mode helper, jendela overlay diposisikan/di-pin lewat `hyprctl` di Hyprland; di compositor lain overlay muncul mengambang di tengah. |
+| `--overlay` tidak muncul | Overlay butuh jendela native (pywebview atau helper WebKitGTK); di mode `--browser` overlay memang tidak tersedia. Di Hyprland overlay diposisikan/di-pin lewat `hyprctl`; di X11 diposisikan lewat `window.move`; di Wayland non-Hyprland overlay memakai posisi default compositor (`placement: "default"`, dijelaskan di panel). |
 | Tracker `PAUSED` saat game di workspace lain | Itu perilaku yang diinginkan: capture Wayland hanya melihat layar yang tampil. Gate `hyprctl` menghentikan capture agar hemat CPU. |
 | `--backend portal` gagal | Pasang xdg-desktop-portal + backend compositor, PipeWire, GStreamer `pipewiresrc`, dan system `python3` dengan `dbus` + PyGObject. |
-| `glibc` terlalu lama (`GLIBC_2.36 not found`) | Bundle dibangun di Debian 12 untuk glibc ≥ 2.36. Perbarui distro atau minta build untuk distro Anda. |
+| `glibc` terlalu lama (`GLIBC_2.36 not found`) | Bundle rilis dibangun di Debian 12 untuk glibc ≥ 2.36. Cek `cat MIN_GLIBC` di folder arsip: bila build memakai `--host-fallback`, angka itu menunjukkan glibc minimum yang sebenarnya. Perbarui distro atau minta build untuk distro Anda. |
 | `xdg-open`/browser tidak terbuka | Pastikan `xdg-utils` terpasang; `--headless` mencetak URL untuk dibuka manual. |
 | Overlay tidak bisa di-drag | Drag di area peta mem-pan peta; geser jendela lewat strip border tipis di tepi mini-map, dan resize lewat grip sudut kanan-bawah (min. 220×160). Saat click-through aktif, drag di mana saja memindahkan jendela. Jangan pakai `--browser` untuk overlay. |
 | Mini-map tidak mengikuti pemain | Kamu baru saja pan/zoom manual: ikuti lagi otomatis setelah ~6 detik, atau tekan **Follow**. Tombol berubah `Following` (mint) ↔ `Follow` (amber). |
@@ -172,14 +172,21 @@ game, injeksi DLL, input automation, atau hook.
 
 Repo ini menyertakan workflow GitHub Actions di `.github/workflows/`:
 
-- `ci.yml` — `ruff check .`, `pytest -q` di Python 3.11–3.13, `bash -n` +
-  `shellcheck` untuk `packaging/install.sh`, tes installer, dan build UI Vite.
+- `ci.yml` — `ruff check .`, `pytest -q` di Python 3.11–3.13 + job
+  `windows-latest`, `bash -n` + `shellcheck` untuk `packaging/install.sh`, tes
+  installer, dan build UI Vite.
 - `release-linux.yml` — dipicu tag `v*` (atau manual): mengambil aset runtime
   dari sumber publik (`fetch_ctc_model.py`, `import_kuro_assets.py`,
   `update_appsample_assets.py --run`, `npm run build`), membangun arsip di
-  container Debian 12 lewat `scripts/build_release.py`, smoke test
-  install/uninstall di HOME sementara, mengunggah artefak, dan melampirkan
-  `.tar.gz` + `.sha256` ke GitHub Release.
+  container Debian 12 (atau `--host-fallback` dengan `MIN_GLIBC` sesuai build)
+  lewat `scripts/build_release.py`, smoke test install/uninstall di HOME
+  sementara, mengunggah artefak, dan melampirkan `.tar.gz` + `.sha256` ke
+  GitHub Release.
+- `release-windows.yml` — dipicu tag `v*` (atau manual): menyiapkan aset
+  runtime yang sama di `windows-latest`, memasang `bettercam` opsional,
+  membangun zip onedir lewat `scripts/build_bundle.py --no-web-build
+  --windows-zip`, memverifikasi SHA-256 + `AstralAtlas.exe --version/--help`,
+  mengunggah artefak, dan melampirkan `.zip` + `.sha256` ke GitHub Release.
 
 Langkah rilis manual (tanpa CI):
 
@@ -196,8 +203,14 @@ tetap terikat lisensinya masing-masing (lihat [`docs/ASSETS.md`](ASSETS.md)).
 - Bundle Linux berisi aset marker/tile pihak ketiga (Kuro Games) dan model CTC
   (GPL-3.0, dari IMAO) — ditujukan untuk penggunaan pribadi. Rincian sumber dan
   lisensi ada di [`docs/ASSETS.md`](ASSETS.md). RapidOCR tidak disertakan.
-- Bundle dibangun di Debian 12 (glibc 2.36, CPython 3.11) sehingga portabel ke
-  distro dengan glibc ≥ 2.36; arsitektur mengikuti build (x86_64).
+- Bundle rilis dibangun di Debian 12 (glibc 2.36, CPython 3.11) sehingga
+  portabel ke distro dengan glibc ≥ 2.36. `MIN_GLIBC` di arsip mencatat glibc
+  minimum yang benar-benar dipakai; bila build memakai `--host-fallback`,
+  angkanya bisa lebih baru dan README menjelaskannya. Arsitektur mengikuti
+  build (x86_64). Bundle Windows (zip onedir `.exe`, dibangun native di
+  Windows lewat `scripts/build_bundle.py --windows-zip` /
+  `release-windows.yml`) memakai `packaging/README-WINDOWS.txt`; belum diuji
+  live di Windows.
 - Build rilis sendiri: `python scripts/build_release.py` (default: build bundle
   di container Debian 12 via Podman/Docker, lalu buat `.tar.gz` + `.sha256`).
   Lihat [`docs/SETUP.md`](SETUP.md).

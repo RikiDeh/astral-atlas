@@ -534,7 +534,9 @@ cd astral-atlas-0.7.0-linux-x86_64
 **Mode jendela & fallback (`scripts/run_desktop.py`):**
 
 - `--doctor`: cetak laporan sesi grafis, backend capture, jendela native,
-  browser cadangan, dan aset; exit 1 bila ada kegagalan.
+  browser cadangan, deteksi jendela/monitor (`_check_detection`: Hyprland /
+  X11 / Win32 / tidak ada), dan aset; exit 1 bila ada kegagalan. Di Windows
+  pemeriksaan jendela/browser memakai WebView2 + fallback `--browser`.
 - `--version`: cetak versi.
 - Urutan jendela native: pywebview bawaan bundle → helper WebKitGTK system
   Python (`tracker/window_helper.py`) → pesan error dengan saran `--browser`
@@ -583,13 +585,32 @@ bundle Debian 12, tracker `--backend grim` berjalan dengan `hyprctl`/`grim`
 dari bundle, installer default/custom/upgrade/uninstall/purge, dan
 `desktop-file-validate` menerima entri launcher.
 
+**Bundle Windows (dibangun native di Windows):**
+
+```powershell
+pip install -e ".[dev,desktop,bundle]"
+pip install bettercam                     # opsional (DXGI; fallback mss tetap ada)
+python scripts/build_bundle.py --windows-zip
+# -> dist/AstralAtlas/AstralAtlas.exe + dist/astral-atlas-<versi>-windows-x86_64.zip (+ .sha256)
+```
+
+Spec `packaging/astral-atlas.spec` memilih backend pywebview WinForms +
+EdgeChromium, `mss`, dan `bettercam` (opsional, lewat `collect_all`) di
+Windows, serta menyertakan `webview/lib` (DLL WebView2) bila ada. PyInstaller
+tidak di-cross-compile dari Linux: `--windows-zip` menolak host non-Windows.
+`packaging/README-WINDOWS.txt` ikut masuk zip. Workflow
+`.github/workflows/release-windows.yml` menjalankan build + smoke test
+(`--version`, `--help`) di `windows-latest` saat tag `v*`. **Belum pernah
+dijalankan/diuji di Windows nyata.**
+
 **Batasan:**
 
 - Bundle bersifat platform-specific (glibc/arsitektur build). Build rilis
-  memakai Debian 12 supaya jalan di glibc ≥ 2.36 (Debian 12+, Ubuntu 22.04+,
-  Fedora 36+); arsitektur mengikuti build (x86_64). Belum ada cross-build
-  Windows `.exe` atau bundle Windows (status Windows tetap eksperimental/belum
-  diuji live).
+  container memakai Debian 12 supaya jalan di glibc ≥ 2.36 (Debian 12+, Ubuntu
+  22.04+, Fedora 36+); bila build jatuh ke `--host-fallback`, `MIN_GLIBC` dan
+  README mencatat glibc host yang sebenarnya (bukan janji 2.36). Arsitektur
+  mengikuti build (x86_64). Windows memakai zip onedir terpisah di atas
+  (tidak bisa dibangun dari Linux).
 - Overlay `--overlay`/tombol *Show overlay* jalan di kedua mode jendela native:
   pywebview bawaan bundle dan helper system Python (`window_helper.py`). Di mode
   helper, shell berkomunikasi lewat protokol JSON per baris di stdin/stdout
@@ -663,10 +684,12 @@ Catatan:
 - Di Hyprland jendela overlay otomatis di-float, di-resize ke 360×400,
   dipindah ke kanan-atas monitor game, lalu di-pin (`hl.dsp.window.float` /
   `resize` / `move` / `pin`) lewat `hyprctl`; tanpa langkah ini Hyprland
-  membuka jendela baru sebagai tiling dan mengabaikan ukuran 360×400. Di
-  compositor lain overlay tampil sebagai jendela floating biasa (Wayland
-  tidak mengizinkan klien memposisikan window sendiri, jadi bisa muncul di
-  tengah).
+  membuka jendela baru sebagai tiling dan mengabaikan ukuran 360×400. Di X11
+  dan Windows overlay diposisikan lewat `window.move` (plus keep-above) dan
+  `status.placement` bernilai `"window"`. Di Wayland non-Hyprland compositor
+  tidak mengizinkan klien memposisikan window sendiri: overlay memakai posisi
+  default, `status.placement` bernilai `"default"`, dan panel UI menjelaskan
+  hal itu apa adanya.
 - Di mode helper WebKitGTK, border dan grip memulai drag move/resize native
   GTK (`begin_move_drag`/`begin_resize_drag`) sehingga ditangani compositor,
   termasuk di Wayland; resize lewat jalur API memakai dispatcher Lua Hyprland
@@ -675,11 +698,11 @@ Catatan:
 - Launcher `.desktop` membuka aplikasi utama saja; overlay tetap dinyalakan
   lewat tombol **Show overlay** atau jalankan
   `python scripts/run_desktop.py --overlay`.
-- **Click-through** memakai `Gdk.Window.set_pass_through`, sehingga klik dan
-  ketikan diteruskan ke game. Matikan lagi lewat panel atau
-  `POST /api/overlay/click-through {"clickThrough": false}`. Jalur `Gdk` ini
-  hanya untuk Linux/GTK; click-through Windows (`WS_EX_LAYERED |
-  WS_EX_TRANSPARENT`) dan posisi/pin non-Hyprland masih target — lihat
+- **Click-through** memakai `Gdk.Window.set_pass_through` di Linux/GTK dan
+  gaya jendela `WS_EX_LAYERED | WS_EX_TRANSPARENT` di Windows, sehingga klik
+  dan ketikan diteruskan ke game. Matikan lagi lewat panel atau
+  `POST /api/overlay/click-through {"clickThrough": false}`. Jalur Windows
+  sudah ada di kode + unit test tetapi belum diuji live; lihat
   [`docs/PORTABILITY.md`](PORTABILITY.md).
 - Overlay tidak pernah menyentuh jendela game; ia hanya membaca WebSocket
   tracker yang sama.
@@ -740,8 +763,10 @@ backend global yang tersedia, `Q` tetap bekerja saat jendela aplikasi fokus dan
 UI menjelaskan statusnya. Matikan seluruh hotkey global dengan `--no-hotkeys`.
 
 **Status uji:** evdev, bind runtime Hyprland, dan registrasi portal di Hyprland
-sudah diuji live; X11 nyata, Windows, dan dialog portal GNOME/KDE baru diuji
-lewat unit test. Rincian dan matriks status: [`docs/PORTABILITY.md`](PORTABILITY.md).
+sudah diuji live. X11 desktop nyata (XRecord/XGrabKey), Windows (Raw
+Input/RegisterHotKey), deteksi jendela/monitor Win32/EWMH, dan dialog portal
+GNOME/KDE sudah ada di kode + unit test (termasuk CI `windows-latest`), tetapi
+belum diuji live. Rincian dan matriks status: [`docs/PORTABILITY.md`](PORTABILITY.md).
 
 Di dalam jendela aplikasi, tekan **Q** (tanpa Ctrl/Alt/Meta, bukan saat mengetik
 di kolom input) untuk menandai marker terdekat dari posisi live sebagai *found*,

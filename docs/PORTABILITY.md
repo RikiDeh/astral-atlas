@@ -41,13 +41,15 @@ jalur tertentu; **target** = sudah dirancang tapi belum ada kodenya;
 
 | Platform | Capture | Hotkey global | Overlay (posisi/pin/click-through) | Deteksi jendela & monitor game | Paket/rilis | Status uji |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Windows 10/11** | `bettercam` (DXGI), fallback `mss` (**ada**, unit test) | **ada (unit test):** Raw Input (`RIDEV_INPUTSINK`) via `ctypes`; fallback `RegisterHotKey` | **target:** posisi lewat API jendela Win32, topmost, click-through `WS_EX_LAYERED \| WS_EX_TRANSPARENT`; DPI-aware | **target:** `EnumWindows`/Win32 + monitor API | **target:** bundle `.exe` (PyInstaller) | belum diuji live; belum ada `.exe` |
-| **Linux X11 (distro/WM apa pun)** | `mss` (**ada**, diuji via Xwayland rootful) | **ada (unit test):** XRecord pasif via `ctypes`; fallback `XGrabKey` | **target:** posisi/pin lewat WM/EWMH + GTK keep-above; click-through `Gdk.set_pass_through` (**ada** untuk GTK) | **target:** EWMH `_NET_ACTIVE_WINDOW`/client list; monitor lewat XRandR | bundle Linux **ada** | perlu penguji X11 nyata |
-| **Linux Wayland — GNOME/KDE** | `portal` (opt-in, **ada**; butuh system Python `dbus`/GStreamer) | **ada (sebagian):** evdev pasif `/dev/input` (diuji live di Hyprland) + XDG Desktop Portal `GlobalShortcuts` (registrasi live di Hyprland; dialog GNOME/KDE belum diuji) | **target:** Wayland tidak mengizinkan posisi klien; gunakan protokol/portal atau fallback posisi default; click-through GTK **ada** | **target:** portal/DBus atau evdev + API desktop; bukan `hyprctl` | bundle Linux **ada** | belum diuji live |
-| **Linux Wayland — wlroots (Sway, Hyprland)** | `grim` (**ada**, diuji di Hyprland); `portal` opt-in | **ada + teruji (Hyprland):** evdev pasif (tanpa grab, live), bind runtime `hyprctl eval` fast-path (live), portal `GlobalShortcuts` (registrasi live); Sway belum diuji | **ada (Hyprland):** float/resize/move/pin via `hyprctl`; click-through GTK **ada**. Sway/ lainnya **target** | **ada (Hyprland):** `hyprctl clients/monitors`; Sway/lainnya **target** | bundle Linux **ada** | diuji penuh hanya di Hyprland |
+| **Windows 10/11** | `bettercam` (DXGI), fallback `mss` (**ada**, unit test) | **ada di kode (unit test):** Raw Input (`RIDEV_INPUTSINK`) via `ctypes`; fallback `RegisterHotKey` | **ada di kode (unit test):** posisi/pin lewat API jendela Win32 (`window.move` + keep-above), click-through `WS_EX_LAYERED \| WS_EX_TRANSPARENT`, DPI Per-Monitor-V2 | **ada di kode (unit test):** `EnumWindows` + `WM_CLASS`/nama monitor + overlap monitor; monitor `EnumDisplayMonitors` | **ada di kode:** spec Windows (WinForms/WebView2, opsional `bettercam`), `build_bundle.py --windows-zip`, workflow `release-windows.yml` | belum diuji live; CI `windows-latest` menjalankan unit test |
+| **Linux X11 (distro/WM apa pun)** | `mss` (**ada**, diuji via Xwayland rootful) | **ada di kode (unit test):** XRecord pasif via `ctypes`; fallback `XGrabKey` | **ada di kode (unit test):** posisi lewat `window.move` + GTK keep-above (pin Hyprland dilewati); click-through `Gdk.set_pass_through` (**ada**) | **ada di kode (unit test):** EWMH `_NET_CLIENT_LIST` + `WM_CLASS` + overlap monitor; monitor lewat `xrandr --listmonitors` (query Xwayland rootful diuji) | bundle Linux ada (`MIN_GLIBC` dicatat) | perlu penguji X11 desktop nyata |
+| **Linux Wayland — GNOME/KDE** | `portal` (opt-in, **ada**; butuh system Python `dbus`/GStreamer) | **ada (sebagian):** evdev pasif `/dev/input` (live) + XDG Desktop Portal `GlobalShortcuts` (registrasi live di Hyprland; dialog GNOME/KDE belum diuji) | **sebagian:** posisi default compositor dilaporkan jujur (`placement: "default"`), click-through GTK **ada**; posisi/pin via protokol/portal belum ada | **belum ada backend query jendela** (hasil `unknown`, tidak mengklaim); monitor non-Hyprland kosong | bundle Linux ada | belum diuji live |
+| **Linux Wayland — wlroots (Sway, Hyprland)** | `grim` (**ada**, diuji di Hyprland); `portal` opt-in | **ada + teruji (Hyprland):** evdev pasif (tanpa grab, live), bind runtime `hyprctl eval` fast-path (live), portal `GlobalShortcuts` (registrasi live); Sway belum diuji | **ada (Hyprland):** float/resize/move/pin via `hyprctl` (`placement: "hyprland"`); click-through GTK **ada**. Sway/lainnya jatuh ke posisi default jujur | **ada (Hyprland):** `hyprctl clients/monitors`; Sway/lainnya belum ada query (hasil `unknown`) | bundle Linux ada (`MIN_GLIBC` dicatat) | diuji penuh hanya di Hyprland |
 | **macOS** (opsional) | `mss` (portable fallback) | **target:** `CGEventTap` (izin Accessibility) | **target:** level jendela + click-through | **target:** Quartz window list | belum ada | belum ditargetkan untuk rilis |
 
-Catatan: baris "target" sengaja ditulis jujur — kode hari ini belum memenuhinya.
+Catatan: status **"ada di kode"** berarti sudah diimplementasikan dan
+di-unit-test, tetapi **belum diuji live** di mesin aslinya. Status "target"
+berarti kodenya belum ada.
 
 ## 3. Desain Hotkey Global Lintas Platform
 
@@ -86,19 +88,26 @@ Aturan perilaku:
 
 ## 4. Overlay & Deteksi Jendela Lintas Platform
 
-- **Penempatan & pin:** di Hyprland lewat `hyprctl`; X11/Windows lewat API
-  jendela OS; Wayland non-Hyprland tidak mengizinkan klien memposisikan diri
-  sendiri — gunakan protokol yang tersedia atau posisi default, dan jangan
-  mengklaim "kanan-atas monitor game" kalau compositor tidak mendukung.
+- **Penempatan & pin:** di Hyprland lewat `hyprctl` (`status.placement =
+  "hyprland"`). X11/Windows memakai `window.move` + GTK/WinForms keep-above
+  (`"window"`), dengan geometri monitor dari XRandR / Win32. Wayland
+  non-Hyprland tidak mengizinkan klien memposisikan diri sendiri: overlay
+  memakai posisi default compositor dan melaporkan `"default"` apa adanya (UI
+  tidak mengklaim "kanan-atas monitor game").
 - **Click-through:** GTK `Gdk.Window.set_pass_through` (Linux) dan Win32
-  extended window styles (Windows) di balik antarmuka yang sama. Kalau backend
-  tidak mendukung, status `applied: false` harus terlihat di UI.
+  extended window styles `WS_EX_LAYERED | WS_EX_TRANSPARENT` (Windows, ada di
+  kode) di balik antarmuka yang sama. Kalau backend tidak mendukung, status
+  `applied: false` terlihat di UI.
 - **Monitor game:** backend deteksi jendela per OS: `hyprctl` (Hyprland),
-  EWMH/XRandR (X11), portal/DRM/evdev + API desktop (Wayland lain), Win32
-  `EnumWindows` + monitor API (Windows). Overlay dan tracker memakai hasil
-  deteksi yang sama.
-- **DPI & multi-monitor:** koordinat overlay dan capture harus mengikuti skala
-  DPI OS (Windows 125%/150%, Wayland fractional scale) dan offset monitor.
+  EWMH `_NET_CLIENT_LIST` + `WM_CLASS` + overlap monitor dan XRandR `xrandr
+  --list-monitors` (X11), Win32 `EnumWindows` + `EnumDisplayMonitors`
+  (Windows). Wayland non-Hyprland belum punya backend query dan melaporkan
+  `unknown` (gate tidak memblokir capture). Overlay dan tracker memakai hasil
+  deteksi yang sama; `--doctor` menampilkan sumber deteksi yang aktif.
+- **DPI & multi-monitor:** koordinat overlay dan capture mengikuti skala DPI
+  OS (Windows 125%/150% lewat `enable_high_dpi()` Per-Monitor-V2, offset
+  monitor dari backend monitor platform). Wayland fractional scale di luar
+  Hyprland belum ditangani.
 
 ## 5. Capture, Paket, dan CI
 
@@ -109,11 +118,17 @@ Aturan perilaku:
 - Paket rilis harus tersedia untuk **Linux (arsip portabel, distro apa pun
   dengan glibc memadai)** dan **Windows (`.exe`/bundle onedir)**. Arsip Linux
   tidak boleh menjanjikan glibc lebih lama daripada yang benar-benar dipakai
-  saat build.
-- **CI matriks:** Linux (Ubuntu + minimal satu distro keluarga lain bila
-  memungkinkan) dan **Windows**. Tes backend hotkey/overlay/capture yang tidak
-  butuh layar di-unit-test; tes integrasi memakai Xvfb (X11), `SendInput`
-  (Windows), dan portal DBus palsu (Wayland).
+  saat build: `build_bundle.py` mencatat builder di `_internal/build-info.json`,
+  `build_release.py` mengisi `MIN_GLIBC` dengan versi glibc nyata dari ELF
+  bundle, dan README mengambil deskripsi build dari data itu (build container
+  Debian 12 vs `--host-fallback`). Bundle Windows adalah zip onedir
+  (`scripts/build_bundle.py --windows-zip`) + `.sha256` yang dibangun native di
+  Windows (PyInstaller tidak di-cross-compile dari Linux).
+- **CI matriks:** Linux (Ubuntu) dan **Windows** (`windows-latest`). Tes
+  backend hotkey/overlay/capture yang tidak butuh layar di-unit-test; tes
+  khusus POSIX/Linux di-skip di Windows. Workflow `release-linux.yml` dan
+  `release-windows.yml` membangun arsip di tag `v*`. Tes integrasi layar
+  (Xvfb/X11, `SendInput` Windows, portal DBus palsu) masih celah.
 
 ## 6. Kriteria Selesai Portabilitas
 
@@ -138,13 +153,22 @@ Sebuah fitur baru dianggap selesai kalau:
   X11 nyata (XRecord/XGrabKey), Windows (Raw Input/RegisterHotKey), dan dialog
   portal GNOME/KDE. Diuji live sejauh ini: evdev, Hyprland fast-path, dan
   registrasi portal di Hyprland.
-- Click-through Windows sudah ada di kode (layered + transparent) dan opacity
-  lintas platform, tetapi belum diuji live di Windows.
-- Penempatan/pin overlay dan deteksi monitor/jendela game masih bergantung
-  `hyprctl`/Hyprland untuk jalur Wayland; backend X11/Windows/portal belum ada.
-- Belum ada bundle Windows; build CI memakai `--host-fallback` sehingga glibc
-  arsip mengikuti runner, bukan jaminan Debian 12.
-- Wayland GNOME/KDE, X11 desktop nyata, multi-monitor fisik, dan DPI scaling
-  Windows belum diuji live.
-- CI baru Ubuntu; belum ada job Windows dan belum ada tes E2E overlay/hotkey
-  di CI.
+- **Belum diuji live (kode + unit test sudah ada):** Windows (Raw
+  Input/RegisterHotKey, `EnumWindows`/`EnumDisplayMonitors`, penempatan/pin,
+  click-through `WS_EX_LAYERED | WS_EX_TRANSPARENT`, DPI Per-Monitor-V2, bundle
+  `.exe`), X11 desktop nyata (XRecord/XGrabKey, EWMH, XRandR, `window.move`),
+  dan dialog portal GNOME/KDE. Diuji live sejauh ini: evdev, Hyprland
+  fast-path, registrasi portal di Hyprland, query EWMH/XRandR lewat Xwayland
+  rootful, dan `mss` X11.
+- **GNOME/KDE Wayland:** posisi/pin overlay belum ada (pakai posisi default
+  yang dilaporkan `placement: "default"`) dan deteksi jendela/monitor game
+  belum punya backend (hasil `unknown`/kosong). Capture `portal` tetap opt-in.
+- **Bundle Windows belum pernah dibangun/diuji nyata:** spec, zip packaging,
+  workflow `release-windows.yml`, dan unit test ada; build native + smoke test
+  baru akan terbukti di CI/Windows asli.
+- **glibc Linux:** build rilis default memakai container Debian 12, tetapi CI
+  boleh jatuh ke `--host-fallback`; `MIN_GLIBC` + README sekarang melaporkan
+  glibc sebenarnya, bukan janji 2.36 tetap.
+- **Belum ada tes E2E/integrasi layar di CI** (Xvfb/X11, `SendInput` Windows,
+  portal DBus palsu), dan multi-monitor fisik + DPI scaling 125%/150% belum
+  diuji.

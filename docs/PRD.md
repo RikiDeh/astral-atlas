@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD): WuWa Live Interactive Map
 
 > **Versi:** 0.5 (mode OCR koordinat + aplikasi desktop + portabilitas lintas platform)
-> **Status:** Mode utama (OCR koordinat HUD → chart appsample) berjalan di mesin dev (Hyprland, 1920×1080). Aplikasi desktop (pywebview) sudah jalan; cross-platform Windows/X11 sudah punya backend capture tapi belum diuji di mesin aslinya. Target produk: **fitur yang sama di distro Linux apa pun, WM/compositor apa pun, X11/Wayland, dan Windows, tanpa edit config pengguna** — rincian backend dan celahnya ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
+> **Status:** Mode utama (OCR koordinat HUD → chart appsample) berjalan di mesin dev (Hyprland, 1920×1080). Aplikasi desktop (pywebview) sudah jalan. Hotkey global, penempatan/pin + click-through overlay, deteksi jendela/monitor, bundle Windows, dan CI Windows sudah ada di kode + unit test; **yang belum diuji live** adalah Windows, X11 desktop nyata, GNOME/KDE Wayland, multi-monitor fisik, dan DPI scaling. Target produk: **fitur yang sama di distro Linux apa pun, WM/compositor apa pun, X11/Wayland, dan Windows, tanpa edit config pengguna** — rincian backend dan celahnya ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
 > Poin bertanda **[ASUMSI]** masih perlu divalidasi pada dataset, resolusi, dan platform lain.
 >
 > **Fase lama (CV minimap):** masked `TM_CCOEFF_NORMED` (skala 1.640) menemukan karakter di `(1024, 750)` dengan skor `0.640`. Jalur ini digantikan OCR koordinat HUD karena lebih akurat dan bebas kalibrasi layar; kodenya masih ada sebagai arsip.
@@ -88,12 +88,12 @@ Aplikasi ini dirancang **aman dari banned** (tidak membaca memori, tidak menyunt
 
 **Matriks dukungan (target rilis):**
 
-| Platform | Backend capture | Hotkey global (target) | Overlay (target) | Status uji |
+| Platform | Backend capture | Hotkey global | Overlay (posisi/pin + click-through) | Status uji |
 | :--- | :--- | :--- | :--- | :--- |
-| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | evdev (live) / portal; fast-path `hyprctl` (Hyprland, live) | Hyprland: `hyprctl`; lainnya perlu backend | Diuji penuh hanya Hyprland |
-| Linux X11 (distro/WM apa pun) | `mss` | XRecord, fallback `XGrabKey` (**ada**, unit test) | Win32-like window API + GTK click-through | X11 nyata perlu penguji |
-| Linux GNOME/KDE Wayland | `portal` | evdev pasif → portal `GlobalShortcuts` (**ada**, sebagian diuji live) | perlu backend posisi/pin | Backend capture siap; perlu penguji |
-| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Raw Input, fallback `RegisterHotKey` (**ada**, unit test) | Win32 posisi/pin + click-through layered | Backend capture siap; perlu mesin/penguji Windows |
+| Linux Wayland (wlroots: Hyprland, Sway) | `portal`, `grim` | evdev (live) / portal; fast-path `hyprctl` (Hyprland, live) | Hyprland: `hyprctl` (live); lainnya posisi default jujur | Diuji penuh hanya Hyprland |
+| Linux X11 (distro/WM apa pun) | `mss` | XRecord, fallback `XGrabKey` (**ada**, unit test) | `window.move` + GTK keep-above + GTK click-through (**ada**, unit test) | Query EWMH/XRandR diuji di Xwayland rootful; X11 nyata perlu penguji |
+| Linux GNOME/KDE Wayland | `portal` | evdev pasif → portal `GlobalShortcuts` (**ada**, sebagian diuji live) | posisi default jujur (`placement: "default"`), GTK click-through; posisi/pin belum ada | Backend capture siap; perlu penguji |
+| Windows 10/11 | `bettercam` (DXGI), fallback `mss` | Raw Input, fallback `RegisterHotKey` (**ada**, unit test) | Win32 `window.move`/keep-above + click-through layered + DPI Per-Monitor-V2 (**ada**, unit test) | Deteksi `EnumWindows`/`EnumDisplayMonitors` + bundle `.exe` ada di kode; perlu mesin/penguji Windows |
 
 Hotkey global tidak boleh bergantung pada satu compositor: Hyprland runtime
 bind hanya fast-path opsional. Detail backend, kriteria selesai, dan celah
@@ -192,16 +192,16 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   kanan-atas monitor game dan di-pin; click-through meneruskan input ke game.
   Tidak pernah menyentuh jendela game. Tersedia di kedua mode jendela native
   (pywebview dan helper WebKitGTK system Python lewat protokol stdin/stdout);
-  tidak tersedia di mode `--browser`. **Target FR-32:** perilaku yang sama
-  (posisi/pin, click-through, multi-monitor/DPI) harus jalan di Windows, X11,
-  dan Wayland non-Hyprland, bukan hanya Hyprland.
+  tidak tersedia di mode `--browser`. Perilaku lintas platform (X11/Windows,
+  posisi default jujur di Wayland non-Hyprland, multi-monitor/DPI) mengikuti
+  FR-32; `status.placement` melaporkan `hyprland` / `window` / `default`.
 - **FR-26:** Dukungan ultrawide/pillarbox: `pillarbox_offsets` menghitung posisi
   HUD untuk 16:9/16:10/4:3 di tengah layar 21:9/32:9; band HUD tracker/portal
   melebar dan `CtcReader` memindai offset horizontal saat x=0 tidak yakin.
 - **FR-27:** Hotkey quick-mark `Q`: menandai/membatalkan marker terdekat dari
   posisi live (radius mengikuti lebar chart) dengan toast singkat; diabaikan
   saat mengetik di input. Global hotkey (quick-mark, toggle overlay, toggle
-  click-through) mengikuti FR-31; saat ini baru backend Hyprland yang ada.
+  click-through) memakai backend lintas platform FR-31 dan bisa diubah dari UI.
 - **FR-28:** Alur update aset: `scripts/update_appsample_assets.py` mengunduh
   metadata appsample dari sumber publik (marker bundle + mirror, markerNames,
   bundle JS situs untuk config peta, nama region, kategori marker) dan bisa
@@ -210,7 +210,10 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   bundle portabel di Debian 12 (glibc 2.36, CPython 3.11) lewat
   `packaging/Containerfile.bundle` (Podman/Docker), lalu mengemas
   `astral-atlas-<versi>-linux-<arch>.tar.gz` + `.sha256` berisi `AstralAtlas/`,
-  `install.sh`, ikon hicolor, README, dan `VERSION`. `packaging/install.sh`
+  `install.sh`, ikon hicolor, README, `VERSION`, dan `MIN_GLIBC` (glibc
+  terbesar yang benar-benar direferensikan ELF bundle; README memakai
+  deskripsi build nyata dari `_internal/build-info.json`, termasuk saat
+  `--host-fallback`). `packaging/install.sh`
   memasang tanpa root ke `~/.local/opt/astral-atlas`, wrapper
   `~/.local/bin/astral-atlas`, `.desktop` (`StartupWMClass=AstralAtlas`), dan
   ikon; mendukung `--prefix/--bin-dir/--applications-dir/--icons-dir`,
@@ -239,17 +242,22 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   dilaporkan di UI/`--doctor`. Status uji dan celahnya:
   [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **FR-32:** Paritas overlay & deteksi jendela/monitor lintas platform:
-  penempatan/pin dan click-through overlay di Windows (Win32 layered +
-  transparent), X11 (EWMH/XRandR), dan Wayland non-Hyprland (protokol/portal
-  atau posisi default yang jujur); click-through Windows wajib melaporkan
-  `applied` dengan benar; DPI scaling dan offset multi-monitor diikuti di
-  semua OS. Deteksi jendela/monitor game memakai backend per OS (bukan hanya
-  `hyprctl`) dan dipakai bersama oleh tracker dan overlay.
-- **FR-33:** Paket & CI lintas platform: bundle Windows (`.exe`/onedir) dengan
-  fitur setara arsip Linux; arsip Linux dibangun dengan glibc yang benar-benar
-  dijanjikan; CI menjalankan matriks Linux + Windows dan tes integrasi backend
-  (Xvfb/X11, `SendInput` Windows, portal DBus palsu) sehingga klaim
-  cross-platform terjaga otomatis.
+  penempatan/pin dan click-through overlay di Windows (Win32 `window.move` +
+  keep-above, layered + transparent), X11 (`window.move` + GTK keep-above,
+  EWMH/XRandR), dan Wayland non-Hyprland (posisi default yang jujur,
+  `placement: "default"`); click-through Windows melaporkan `applied` dengan
+  benar; DPI Per-Monitor-V2 (`enable_high_dpi`) dan offset multi-monitor
+  diikuti. Deteksi jendela/monitor game memakai backend per OS (`hyprctl`,
+  EWMH/XRandR, `EnumWindows`/`EnumDisplayMonitors`), dipakai bersama tracker
+  dan overlay, dan dilaporkan `--doctor` (`_check_detection`). **Status:** ada
+  di kode + unit test; belum diuji live di Windows/X11/GNOME-KDE.
+- **FR-33:** Paket & CI lintas platform: bundle Windows (zip onedir `.exe`,
+  `build_bundle.py --windows-zip`, workflow `release-windows.yml`) dengan fitur
+  setara arsip Linux; arsip Linux mencatat `MIN_GLIBC` + `build-info.json`
+  sehingga glibc yang dijanjikan sesuai build nyata; CI menjalankan matriks
+  Linux (`ubuntu-24.04`) + Windows (`windows-latest`). **Status:** workflow dan
+  unit test ada; smoke test Windows/integrasi layar (Xvfb, `SendInput`, DBus
+  palsu) masih celah.
 
 ### 5.5. Asset Pipeline Lokal (`tools/`)
 - **FR-13:** Pipeline lokal yang membaca gambar peta dari **sumber eksternal milik pengguna** (hasil stitching tile atau asset pack yang diunduh lokal saat setup), lalu menghasilkan:
@@ -296,8 +304,9 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   overlay always-on-top + click-through (`--overlay`, `tracker/overlay.py`),
   dukungan ultrawide/pillarbox (`pillarbox_offsets`, band HUD melebar), hotkey
   quick-mark (`Q`), dan alur update aset (`scripts/update_appsample_assets.py`,
-  `docs/ASSETS.md`). Unit test `bettercam`/`mss` Windows ada; live Windows,
-  bundle `.exe`, dan uji dua monitor fisik belum dilakukan.
+  `docs/ASSETS.md`). Unit test `bettercam`/`mss` Windows ada. (Packaging
+  `.exe` Windows menyusul di Phase 9.) Live Windows dan uji dua monitor fisik
+  belum dilakukan.
 - **Phase 8 (Distribusi Linux):** selesai — versi `0.7.0`. Arsip rilis
   portabel `astral-atlas-0.7.0-linux-x86_64.tar.gz` (~199 MB, build Debian 12,
   glibc ≥ 2.36) + `.sha256`, installer `packaging/install.sh` (pasang/upgrade/
@@ -307,13 +316,17 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   (`.github/workflows/`), dan perbaikan isolasi `LD_LIBRARY_PATH` untuk proses
   sistem. Panduan pengguna Linux: `docs/INSTALL.md`; panduan build/rilis:
   `docs/SETUP.md`.
-- **Phase 9 (Portabilitas penuh lintas platform — target, belum selesai):**
-  hotkey global semua platform (evdev, XRecord/XGrabKey, portal, Hyprland,
-  Raw Input/RegisterHotKey) dan keybind yang bisa diubah dari UI **sudah ada
-  di kode**; tersisa overlay & deteksi jendela/monitor lintas platform
-  (posisi/pin non-Hyprland, DPI/multi-monitor), bundle Windows `.exe`, CI
-  matriks Linux + Windows, dan uji live X11 nyata, GNOME/KDE Wayland, serta
-  Windows. Acuan: [`docs/PORTABILITY.md`](PORTABILITY.md).
+- **Phase 9 (Portabilitas penuh lintas platform — kode selesai, uji live
+  tersisa):** hotkey global semua platform + keybind dari UI, penempatan/pin +
+  click-through overlay (Hyprland/X11/Windows, posisi default jujur di Wayland
+  non-Hyprland), deteksi jendela/monitor (Hyprland/EWMH+XRandR/Win32) yang
+  dipakai bersama tracker & overlay, diagnostic `--doctor` (`_check_detection`,
+  jendela/browser Windows-aware), DPI Per-Monitor-V2, spec + zip bundle
+  Windows (`--windows-zip`, `release-windows.yml`), `MIN_GLIBC`/`build-info`
+  untuk arsip Linux, dan CI `windows-latest` **sudah ada di kode + unit test**.
+  Tersisa: uji live X11 desktop nyata, Windows, GNOME/KDE Wayland, multi-monitor
+  fisik + DPI scaling, serta tes integrasi layar di CI (Xvfb/X11, `SendInput`,
+  portal DBus palsu). Acuan: [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **Post-MVP:** minimap rotasi (non-Locked North).
 
 ---
