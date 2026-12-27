@@ -30,6 +30,7 @@ export interface OverlayStatus {
   clickThroughApplied?: boolean;
   opacity?: number;
   monitor: string | null;
+  placement?: "hyprland" | "window" | "default" | null;
   error: string | null;
   hotkey?: HotkeyStatus;
 }

@@ -412,7 +412,9 @@ def test_overlay_controller_configures_the_overlay_in_one_hyprland_call(desktop_
     )
     controller.attach(factory)
     controller._target_rect = lambda: (desktop_script.overlay_helpers.Rect(1920, 0, 2560, 1440), "HDMI-A-1")  # type: ignore[method-assign]
-    assert controller.start()["ok"] is True
+    started = controller.start()
+    assert started["ok"] is True
+    assert started["placement"] == "hyprland"
     expected_x = 1920 + 2560 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN
     assert configured == [
         (
@@ -444,6 +446,66 @@ def test_overlay_controller_falls_back_to_window_move_off_hyprland(desktop_scrip
         (1920 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN, desktop_script.overlay_helpers.OVERLAY_MARGIN)
     ]
     controller.stop()
+
+
+def test_overlay_controller_uses_platform_placement_off_hyprland(
+    desktop_script, monkeypatch
+) -> None:
+    created: list[_FakeOverlayWindow] = []
+    monkeypatch.setattr(desktop_script, "_on_hyprland", lambda: False)
+    monkeypatch.setattr(
+        desktop_script.overlay_helpers,
+        "configure_on_hyprland",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("hyprland configure should not run")),
+    )
+    controller = desktop_script.OverlayController(
+        url="http://127.0.0.1:17500/",
+        screens_provider=lambda: [_FakeScreen(0, 0, 1920, 1080), _FakeScreen(1920, 0, 2560, 1440)],
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    controller.attach(
+        lambda title, url, **options: created.append(_FakeOverlayWindow(title, url, **options))
+        or created[-1]
+    )
+    controller._target_rect = lambda: (
+        desktop_script.overlay_helpers.Rect(1920, 0, 2560, 1440),
+        "HDMI-A-1",
+    )  # type: ignore[method-assign]
+    status = controller.start()
+    assert status["ok"] is True
+    assert status["placement"] == "window"
+    assert status["monitor"] == "HDMI-A-1"
+    expected_x = 1920 + 2560 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN
+    assert created[0].moved == [(expected_x, desktop_script.overlay_helpers.OVERLAY_MARGIN)]
+    assert created[0].options["x"] == 2560 - desktop_script.overlay_helpers.OVERLAY_WIDTH - desktop_script.overlay_helpers.OVERLAY_MARGIN
+    controller.stop()
+
+
+def test_overlay_controller_is_honest_on_wayland_without_placement_api(
+    desktop_script, monkeypatch
+) -> None:
+    created: list[_FakeOverlayWindow] = []
+    monkeypatch.setattr(desktop_script, "_on_hyprland", lambda: False)
+    controller = desktop_script.OverlayController(
+        url="http://127.0.0.1:17500/",
+        pass_through=lambda native, enabled: True,
+        settle_seconds=0.0,
+    )
+    controller.attach(
+        lambda title, url, **options: created.append(_FakeOverlayWindow(title, url, **options))
+        or created[-1]
+    )
+    controller._target_rect = lambda: (None, None)  # type: ignore[method-assign]
+    status = controller.start()
+    assert status["ok"] is True
+    # No fake "pinned on monitor game" claim when the compositor owns placement.
+    assert status["monitor"] is None
+    assert status["placement"] == "default"
+    assert created[0].moved == []
+    assert "screen" not in created[0].options
+    controller.stop()
+    assert controller.status()["placement"] is None
 
 
 def test_overlay_controller_reports_unavailable_without_factory(desktop_script) -> None:

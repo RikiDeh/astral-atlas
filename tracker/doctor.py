@@ -257,7 +257,7 @@ def _check_assets() -> Check:
 
 def _check_session() -> Check:
     if not sys.platform.startswith("linux"):
-        return Check("Sesi grafis", "ok", f"{sys.platform} ({platform.release()})")
+        return Check("Sesi grafis", "ok", f"{platform.system()} ({platform.release()})")
     wayland = bool(os.environ.get("WAYLAND_DISPLAY")) or (
         os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
     )
@@ -305,6 +305,18 @@ def _check_capture() -> Check:
 
 def _check_window() -> Check:
     has_webview = importlib.util.find_spec("webview") is not None
+    if sys.platform.startswith("win"):
+        if has_webview:
+            return Check("Jendela native", "ok", "pywebview + WebView2 (Edge Chromium)")
+        return Check(
+            "Jendela native",
+            "warn",
+            "pywebview belum terpasang; pakai --browser atau: pip install pywebview",
+        )
+    if not sys.platform.startswith("linux"):
+        if has_webview:
+            return Check("Jendela native", "ok", f"pywebview ({sys.platform})")
+        return Check("Jendela native", "warn", "pywebview belum terpasang; pakai --browser")
     if has_webview and ensure_webkit_available():
         return Check("Jendela native", "ok", "pywebview + WebKitGTK/PyGObject")
     helper = find_webkit_python()
@@ -368,7 +380,51 @@ def _check_hotkeys() -> Check:
     )
 
 
+def _check_detection() -> Check:
+    """Report the active monitor/game-window detection backend honestly."""
+    from . import overlay
+
+    source = overlay.platform_monitor_source()
+    if source == "none":
+        wayland = bool(os.environ.get("WAYLAND_DISPLAY")) or (
+            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+        )
+        if wayland:
+            return Check(
+                "Deteksi monitor",
+                "warn",
+                "Wayland non-Hyprland: overlay mengikuti posisi default compositor "
+                "(bukan klaim kanan-atas monitor game); deteksi jendela game belum tersedia",
+            )
+        return Check(
+            "Deteksi monitor",
+            "warn",
+            "tidak ada sesi X11/Hyprland/Windows; posisi overlay memakai default jendela",
+        )
+    monitors = overlay.platform_monitors()
+    if not monitors:
+        hint = " (pasang xrandr)" if source == "X11 XRandR" else ""
+        return Check("Deteksi monitor", "warn", f"{source}: tidak ada monitor terdeteksi{hint}")
+    if source == "Hyprland":
+        detail = (
+            f"Hyprland hyprctl · {len(monitors)} monitor · posisi/pin lewat hyprctl"
+        )
+    elif source == "Win32 EnumDisplayMonitors":
+        detail = (
+            f"Win32 EnumDisplayMonitors + EnumWindows · {len(monitors)} monitor · "
+            "posisi/pin/click-through Win32"
+        )
+    else:
+        detail = (
+            f"X11 EWMH + XRandR · {len(monitors)} monitor · "
+            "posisi lewat window.move + GTK keep-above"
+        )
+    return Check("Deteksi monitor", "ok", detail)
+
+
 def _check_browser() -> Check:
+    if sys.platform.startswith("win") or sys.platform == "darwin":
+        return Check("Browser cadangan", "ok", f"browser sistem via webbrowser ({sys.platform})")
     opener = shutil.which("xdg-open")
     if opener:
         return Check("Browser cadangan", "ok", f"xdg-open tersedia ({opener})")
@@ -385,6 +441,7 @@ def collect_checks() -> list[Check]:
         _check_session(),
         _check_capture(),
         _check_hotkeys(),
+        _check_detection(),
         _check_window(),
         _check_browser(),
     ]

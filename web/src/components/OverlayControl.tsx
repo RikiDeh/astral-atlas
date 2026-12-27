@@ -63,7 +63,9 @@ export function OverlayControl({ control }: OverlayControlProps) {
           (running
             ? monitor
               ? `Pinned on ${monitor} — mini-map follows you; drag or zoom it freely, click-through passes input to the game.`
-              : "Drag the mini-map to move it; click-through passes input to the game."
+              : status?.placement === "default"
+                ? "Your compositor controls window placement on this desktop; drag the border to move the mini-map, or pan inside it."
+                : "Drag the mini-map to move it; click-through passes input to the game."
             : "Small always-on-top mini-map with your live position and nearby markers.")}
       </p>
       <div className="overlay-control__actions">

@@ -1,12 +1,17 @@
 """Helpers for the optional always-on-top overlay window.
 
 The overlay is a small frameless pywebview window showing the live HUD
-coordinates over the game. Compositors differ in how "always on top" works:
+coordinates over the game. Compositors/platforms differ in how "always on top"
+and placement work:
 
 * GTK sets ``keep_above`` for every compositor that honours it.
 * Hyprland ignores keep-above for tiled/fullscreen windows, so the window is
   *pinned* through ``hyprctl`` (best effort; pinned windows float above the
   game and stay on all workspaces).
+* X11 and Windows use the native window move/keep-above APIs (GTK/WinForms)
+  with monitor geometry from XRandR or Win32 ``EnumDisplayMonitors``.
+* Wayland compositors without a placement API keep their default placement;
+  callers report that honestly instead of claiming the game monitor.
 
 Nothing here touches the game window: it only places and pins our own window.
 """
@@ -14,8 +19,10 @@ Nothing here touches the game window: it only places and pins our own window.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -145,9 +152,177 @@ def hyprland_monitors() -> list[dict]:
     return monitors if isinstance(monitors, list) else []
 
 
+def _x11_session() -> bool:
+    if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+        return False
+    session = os.environ.get("XDG_SESSION_TYPE", "").lower()
+    return not (session == "wayland" or os.environ.get("WAYLAND_DISPLAY"))
+
+
+_XRANDR_MONITOR_RE = re.compile(
+    r"^\s*\d+:\s+([+*]*)(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)"
+)
+
+
+def parse_xrandr_monitors(output: str) -> list[dict]:
+    """Parse ``xrandr --listmonitors`` text into monitor dicts."""
+    monitors: list[dict] = []
+    for line in output.splitlines():
+        match = _XRANDR_MONITOR_RE.match(line)
+        if not match:
+            continue
+        flags, monitor_name, width, height, x, y = match.groups()
+        primary = "+" in flags
+        monitors.append(
+            {
+                "name": monitor_name,
+                "x": int(x),
+                "y": int(y),
+                "width": int(width),
+                "height": int(height),
+                "primary": primary,
+                # ``*`` marks RandR's current output; ``+`` the primary one.
+                "focused": "+" in flags or "*" in flags,
+            }
+        )
+    if monitors and not any(m["focused"] for m in monitors):
+        monitors[0]["focused"] = True
+    return monitors
+
+
+def _x11_monitors() -> list[dict]:
+    """Monitors of a real X11 session via ``xrandr`` (RandR 1.5)."""
+    if not _x11_session():
+        return []
+    binary = shutil.which("xrandr")
+    if not binary:
+        return []
+    try:
+        result = subprocess.run(
+            [binary, "--listmonitors"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+            env=system_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    return parse_xrandr_monitors(result.stdout or "")
+
+
+def _windows_monitors() -> list[dict]:
+    """Monitors of a Windows session via ``EnumDisplayMonitors``."""
+    if not sys.platform.startswith("win"):
+        return []
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", ctypes.c_long),
+            ("top", ctypes.c_long),
+            ("right", ctypes.c_long),
+            ("bottom", ctypes.c_long),
+        ]
+
+    class MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint),
+            ("rcMonitor", RECT),
+            ("rcWork", RECT),
+            ("dwFlags", ctypes.c_uint),
+            ("szDevice", ctypes.c_wchar * 32),
+        ]
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    monitors: list[dict] = []
+    callback_type = ctypes.WINFUNCTYPE(  # type: ignore[attr-defined]
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(RECT),
+        ctypes.c_void_p,
+    )
+
+    def callback(hmonitor, _hdc, _rect, _data):
+        info = MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            primary = bool(info.dwFlags & 1)
+            monitors.append(
+                {
+                    "name": str(info.szDevice),
+                    "x": int(info.rcMonitor.left),
+                    "y": int(info.rcMonitor.top),
+                    "width": int(info.rcMonitor.right - info.rcMonitor.left),
+                    "height": int(info.rcMonitor.bottom - info.rcMonitor.top),
+                    "primary": primary,
+                    "focused": primary,
+                }
+            )
+        return 1
+
+    callback_ref = callback_type(callback)
+    with contextlib.suppress(Exception):
+        user32.EnumDisplayMonitors(0, 0, callback_ref, 0)
+    if monitors and not any(m["focused"] for m in monitors):
+        monitors[0]["focused"] = True
+    return monitors
+
+
+def platform_monitors() -> list[dict]:
+    """Monitors of the current desktop (Hyprland, X11, Windows, else none)."""
+    monitors = hyprland_monitors()
+    if monitors:
+        return monitors
+    if sys.platform.startswith("win"):
+        return _windows_monitors()
+    if _x11_session():
+        return _x11_monitors()
+    return []
+
+
+def enable_high_dpi() -> bool:
+    """Make Windows report physical pixels for monitors/windows (once, early).
+
+    Without this, a 125%/150% scaled display gives pywebview logical
+    coordinates while capture (DXGI/mss) returns physical pixels. On other
+    platforms this is a no-op.
+    """
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        # PER_MONITOR_AWARE_V2 = -4; falls back to system-aware (1).
+        if hasattr(user32, "SetProcessDpiAwarenessContext") and user32.SetProcessDpiAwarenessContext(
+            ctypes.c_void_p(-4)
+        ):
+            return True
+        shcore = ctypes.windll.shcore  # type: ignore[attr-defined]
+        if shcore.SetProcessDpiAwareness(2) == 0:
+            return True
+    except Exception:  # noqa: BLE001 - older Windows or API missing
+        with contextlib.suppress(Exception):
+            ctypes.windll.user32.SetProcessDPIAware()  # type: ignore[attr-defined]
+            return True
+    return False
+
+
+def platform_monitor_source() -> str:
+    """Human-readable name of the monitor backend active on this desktop."""
+    if hyprland_monitors():
+        return "Hyprland"
+    if sys.platform.startswith("win"):
+        return "Win32 EnumDisplayMonitors"
+    if _x11_session():
+        return "X11 XRandR"
+    return "none"
+
+
 def monitor_rect(name: str | None = None) -> Rect | None:
     """Geometry of monitor ``name``, the focused one, or the first monitor."""
-    monitors = hyprland_monitors()
+    monitors = platform_monitors()
     if not monitors:
         return None
     selected = None
@@ -169,14 +344,14 @@ def monitor_rect(name: str | None = None) -> Rect | None:
 
 
 def monitor_rects() -> list[Rect]:
-    """Every Hyprland monitor as a :class:`Rect`.
+    """Every detected monitor (Hyprland/X11/Win32) as a :class:`Rect`.
 
     The desktop shell's helper-window mode feeds this to the overlay controller
     as its screen list, so the overlay lands on the game's monitor without
     pywebview's ``screens`` API.
     """
     rects: list[Rect] = []
-    for monitor in hyprland_monitors():
+    for monitor in platform_monitors():
         try:
             rects.append(
                 Rect(
@@ -193,7 +368,7 @@ def monitor_rects() -> list[Rect]:
 
 def monitor_name(name: str | None = None) -> str | None:
     """Name of the monitor that :func:`monitor_rect` would choose."""
-    monitors = hyprland_monitors()
+    monitors = platform_monitors()
     if not monitors:
         return None
     selected = None
@@ -609,6 +784,7 @@ __all__ = [
     "OVERLAY_TITLE",
     "OVERLAY_WIDTH",
     "Rect",
+    "enable_high_dpi",
     "configure_on_hyprland",
     "hyprland_monitors",
     "monitor_name",
@@ -616,8 +792,11 @@ __all__ = [
     "monitor_rects",
     "move_by_on_hyprland",
     "overlay_position",
+    "parse_xrandr_monitors",
     "pass_through",
     "pin_on_hyprland",
+    "platform_monitor_source",
+    "platform_monitors",
     "place_on_hyprland",
     "resolve_overlay_bounds",
     "resize_on_hyprland",

@@ -6,7 +6,13 @@ import stat
 import sys
 from pathlib import Path
 
+import pytest
+
 from tracker import doctor
+
+posix_stub = pytest.mark.skipif(
+    sys.platform == "win32", reason="uses POSIX shell-script stubs as fake python"
+)
 
 
 def test_read_os_release_parses_quotes_and_ignores_comments(tmp_path) -> None:
@@ -44,6 +50,7 @@ def _script(path: Path, body: str) -> Path:
     return path
 
 
+@posix_stub
 def test_probe_webkit_python_accepts_reported_version(tmp_path) -> None:
     helper = _script(tmp_path / "helper.py", "print('WebKitGTK 2.54.5')\n")
     python = _script(
@@ -53,6 +60,7 @@ def test_probe_webkit_python_accepts_reported_version(tmp_path) -> None:
     assert doctor.probe_webkit_python(str(python), helper) == "WebKitGTK 2.54.5"
 
 
+@posix_stub
 def test_probe_webkit_python_rejects_failures(tmp_path) -> None:
     helper = _script(tmp_path / "helper.py", "print('no')\n")
     failing = _script(tmp_path / "python", "#!/bin/sh\nexit 3\n")
@@ -61,6 +69,7 @@ def test_probe_webkit_python_rejects_failures(tmp_path) -> None:
     assert doctor.probe_webkit_python(str(failing), tmp_path / "no-helper.py") is None
 
 
+@posix_stub
 def test_find_webkit_python_uses_first_working_candidate(monkeypatch, tmp_path) -> None:
     helper = _script(tmp_path / "window_helper.py", "print('WebKitGTK 2.54.5')\n")
     good = _script(tmp_path / "python-good", "#!/bin/sh\nexit 0\n")
@@ -116,6 +125,7 @@ def test_run_doctor_returns_one_on_failure_and_zero_on_warning(monkeypatch) -> N
     assert "perlu diperbaiki" in output.getvalue()
 
 
+@posix_stub
 def test_probe_webkit_python_sanitizes_frozen_library_path(monkeypatch, tmp_path) -> None:
     helper = _script(
         tmp_path / "helper.py",
@@ -166,3 +176,48 @@ def test_hotkey_check_reports_windows_raw_input(monkeypatch) -> None:
     check = doctor._check_hotkeys()
     assert check.status == "ok"
     assert "Raw Input" in check.detail
+
+
+def test_detection_check_reports_hyprland_x11_windows_and_wayland_fallback(monkeypatch) -> None:
+    from tracker import overlay
+
+    monkeypatch.setattr(overlay, "platform_monitor_source", lambda: "Hyprland")
+    monkeypatch.setattr(overlay, "platform_monitors", lambda: [{"name": "eDP-1"}])
+    check = doctor._check_detection()
+    assert check.status == "ok" and "Hyprland" in check.detail
+
+    monkeypatch.setattr(overlay, "platform_monitor_source", lambda: "X11 XRandR")
+    check = doctor._check_detection()
+    assert check.status == "ok" and "EWMH" in check.detail
+
+    monkeypatch.setattr(overlay, "platform_monitor_source", lambda: "Win32 EnumDisplayMonitors")
+    check = doctor._check_detection()
+    assert check.status == "ok" and "EnumWindows" in check.detail
+
+    monkeypatch.setattr(overlay, "platform_monitor_source", lambda: "X11 XRandR")
+    monkeypatch.setattr(overlay, "platform_monitors", lambda: [])
+    check = doctor._check_detection()
+    assert check.status == "warn" and "xrandr" in check.detail
+
+    monkeypatch.setattr(overlay, "platform_monitor_source", lambda: "none")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    check = doctor._check_detection()
+    assert check.status == "warn" and "default compositor" in check.detail
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+    check = doctor._check_detection()
+    assert check.status == "warn" and "default" in check.detail
+
+
+def test_window_and_browser_checks_are_platform_aware(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.sys, "platform", "win32")
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: object())
+    check = doctor._check_window()
+    assert check.status == "ok" and "WebView2" in check.detail
+    check = doctor._check_browser()
+    assert check.status == "ok" and "webbrowser" in check.detail
+
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None)
+    check = doctor._check_window()
+    assert check.status == "warn" and "pywebview" in check.detail

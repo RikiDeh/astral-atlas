@@ -1017,6 +1017,10 @@ def overlay_url(url: str) -> str:
     return f"{url}{separator}overlay=1"
 
 
+def _on_hyprland() -> bool:
+    return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"))
+
+
 class OverlayController:
     """Optional always-on-top HUD window with click-through mode.
 
@@ -1066,9 +1070,18 @@ class OverlayController:
         self._window_factory = window_factory
         self._pin = pin or overlay_helpers.pin_on_hyprland
         self._place = place or overlay_helpers.place_on_hyprland
+        platform_placement = (
+            configure is None
+            and place is None
+            and pin is None
+            and not _on_hyprland()
+        )
+        # Off Hyprland, pywebview/GTK own placement (X11/Windows) or the
+        # compositor centers the window (other Wayland): no compositor loop.
+        self._platform_placement = platform_placement
         if configure is not None:
             self._configure = configure
-        elif place is None and pin is None:
+        elif place is None and pin is None and not platform_placement:
             # Default path: float, size, place and pin in one compositor call
             # so Hyprland does not leave the overlay tiled at a random size.
             self._configure = overlay_helpers.configure_on_hyprland
@@ -1079,6 +1092,7 @@ class OverlayController:
         self._window: Any | None = None
         self._error: str | None = None
         self._placed_monitor: str | None = None
+        self._placement: str | None = None
         self._lock = threading.RLock()
 
     # -- wiring ------------------------------------------------------------
@@ -1164,7 +1178,16 @@ class OverlayController:
             # The compositor registers the new toplevel a moment after GTK
             # shows it, so retry briefly instead of racing the client list.
             placed = pinned = False
+            configured = False
             deadline = time.monotonic() + max(0.0, self.settle_seconds)
+            if self._platform_placement:
+                # X11/Windows: GTK/WinForms move() positions the window and
+                # ``on_top`` pins it; Wayland without a compositor API keeps
+                # the compositor's default position (honest monitor=None).
+                placed = pinned = True
+                if rect is not None:
+                    with contextlib.suppress(Exception):
+                        window.move(rect.x + x, rect.y + y)
             while not (placed and pinned):
                 if (
                     self._configure is not None
@@ -1180,7 +1203,7 @@ class OverlayController:
                             self.height,
                             self.title,
                         ):
-                            placed = pinned = True
+                            placed = pinned = configured = True
                 if not placed and rect is not None:
                     with contextlib.suppress(Exception):
                         placed = bool(self._place(rect.x + x, rect.y + y, self.title))
@@ -1193,6 +1216,12 @@ class OverlayController:
             if not placed and rect is not None:
                 with contextlib.suppress(Exception):
                     window.move(x, y)
+            if configured and placed and pinned:
+                self._placement = "hyprland"
+            elif placed and rect is not None:
+                self._placement = "window"
+            else:
+                self._placement = "default"
             if self.click_through:
                 self.click_through_applied = self._apply_click_through(True)
             if self.opacity < 1.0:
@@ -1204,6 +1233,7 @@ class OverlayController:
             window = self._window
             self._window = None
             self._placed_monitor = None
+            self._placement = None
             if window is not None:
                 with contextlib.suppress(Exception):
                     window.destroy()
@@ -1338,6 +1368,7 @@ class OverlayController:
             "clickThroughApplied": self.click_through_applied if running else False,
             "opacity": self.opacity,
             "monitor": self._placed_monitor,
+            "placement": self._placement if running else None,
             "error": self._error,
         }
 
@@ -1435,6 +1466,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.doctor:
         return run_doctor()
+    overlay_helpers.enable_high_dpi()
     control = TrackerControl(
         port=args.tracker_port,
         backend=args.backend,

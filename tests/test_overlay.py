@@ -40,9 +40,45 @@ def test_monitor_rect_prefers_the_named_then_the_focused_monitor(monkeypatch) ->
     assert overlay.monitor_rect(None) == overlay.Rect(1920, 0, 2560, 1440)
 
 
-def test_monitor_rect_is_none_without_hyprland(monkeypatch) -> None:
-    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [])
+def test_monitor_rect_is_none_without_any_backend(monkeypatch) -> None:
+    monkeypatch.setattr(overlay, "platform_monitors", lambda: [])
     assert overlay.monitor_rect() is None
+    assert overlay.monitor_name() is None
+
+
+def test_platform_monitors_orders_hyprland_then_win32_then_x11(monkeypatch) -> None:
+    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [{"name": "HYPR"}])
+    assert overlay.platform_monitors() == [{"name": "HYPR"}]
+    assert overlay.platform_monitor_source() == "Hyprland"
+
+    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [])
+    monkeypatch.setattr(overlay.sys, "platform", "win32")
+    monkeypatch.setattr(overlay, "_windows_monitors", lambda: [{"name": "WIN"}])
+    assert overlay.platform_monitors() == [{"name": "WIN"}]
+    assert overlay.platform_monitor_source() == "Win32 EnumDisplayMonitors"
+
+    monkeypatch.setattr(overlay.sys, "platform", "linux")
+    monkeypatch.setattr(overlay, "_x11_session", lambda: True)
+    monkeypatch.setattr(overlay, "_x11_monitors", lambda: [{"name": "X11"}])
+    assert overlay.platform_monitors() == [{"name": "X11"}]
+    assert overlay.platform_monitor_source() == "X11 XRandR"
+
+    monkeypatch.setattr(overlay, "_x11_session", lambda: False)
+    monkeypatch.setattr(overlay.sys, "platform", "linux")
+    assert overlay.platform_monitors() == []
+    assert overlay.platform_monitor_source() == "none"
+
+
+def test_monitor_rect_and_name_use_platform_monitors(monkeypatch) -> None:
+    monitors = [
+        {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "focused": False},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "width": 2560, "height": 1440, "focused": True},
+    ]
+    monkeypatch.setattr(overlay, "platform_monitors", lambda: monitors)
+    assert overlay.monitor_rect("HDMI-A-1") == overlay.Rect(1920, 0, 2560, 1440)
+    assert overlay.monitor_name("eDP-1") == "eDP-1"
+    assert overlay.monitor_rect(None) == overlay.Rect(1920, 0, 2560, 1440)
+    assert overlay.monitor_name(None) == "HDMI-A-1"
 
 
 def test_place_on_hyprland_uses_the_lua_move_dispatcher(monkeypatch) -> None:
@@ -175,8 +211,8 @@ def test_monitor_rects_returns_every_monitor(monkeypatch) -> None:
     ]
 
 
-def test_monitor_rects_is_empty_without_hyprland(monkeypatch) -> None:
-    monkeypatch.setattr(overlay, "hyprland_monitors", lambda: [])
+def test_monitor_rects_is_empty_without_monitors(monkeypatch) -> None:
+    monkeypatch.setattr(overlay, "platform_monitors", lambda: [])
     assert overlay.monitor_rects() == []
 
 
