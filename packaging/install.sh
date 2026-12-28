@@ -243,6 +243,10 @@ write_desktop_entry() {
     printf 'Keywords=wuwa;wuthering;waves;map;tracker;atlas;\n'
     printf 'StartupNotify=true\n'
     printf 'StartupWMClass=AstralAtlas\n'
+    printf 'Actions=overlay;\n'
+    printf '\n[Desktop Action overlay]\n'
+    printf 'Name=Open Mini-map Overlay\n'
+    printf 'Exec=%s --overlay\n' "$(desktop_quote "$PREFIX/AstralAtlas")"
   } > "$TMP_DESKTOP"
 
   if command -v desktop-file-validate >/dev/null 2>&1; then

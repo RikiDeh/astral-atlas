@@ -146,6 +146,12 @@ def stage_release(
     license_file = root / "LICENSE"
     if license_file.is_file():
         shutil.copy2(license_file, stage / "LICENSE")
+    assets_doc = root / "docs" / "ASSETS.md"
+    if assets_doc.is_file():
+        shutil.copy2(assets_doc, stage / "ASSETS.md")
+    notices = root / "THIRD_PARTY_NOTICES.md"
+    if notices.is_file():
+        shutil.copy2(notices, stage / "THIRD_PARTY_NOTICES.md")
     icons_source = root / "packaging" / "icons"
     if not icons_source.is_dir():
         icons_source = ICONS_DIR

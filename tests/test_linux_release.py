@@ -115,6 +115,9 @@ def test_install_default_layout_wrapper_desktop_and_icons(tmp_path) -> None:
     assert "Icon=astral-atlas" in text
     assert "StartupWMClass=AstralAtlas" in text
     assert "Terminal=false" in text
+    assert "Actions=overlay;" in text
+    assert "[Desktop Action overlay]" in text
+    assert f'Exec="{prefix / "AstralAtlas"}" --overlay' in text
     validate = shutil.which("desktop-file-validate")
     if validate:
         checked = subprocess.run(
@@ -264,6 +267,8 @@ def test_build_release_archive_contents_and_checksum(tmp_path) -> None:
         assert f"{top}/README.txt" in names
         assert f"{top}/VERSION" in names
         assert f"{top}/LICENSE" in names
+        assert f"{top}/ASSETS.md" in names
+        assert f"{top}/THIRD_PARTY_NOTICES.md" in names
         assert f"{top}/AstralAtlas/AstralAtlas" in names
         assert f"{top}/icons/hicolor/256x256/apps/astral-atlas.png" in names
         install = tar.getmember(f"{top}/install.sh")
@@ -334,7 +339,7 @@ def test_normalize_arch_and_release_name() -> None:
     assert build_release.normalize_arch("x86_64") == "x86_64"
     assert build_release.normalize_arch("AMD64") == "x86_64"
     assert build_release.normalize_arch("arm64") == "aarch64"
-    assert build_release.release_basename("0.7.0", "x86_64") == "astral-atlas-0.7.0-linux-x86_64"
+    assert build_release.release_basename("0.8.0", "x86_64") == "astral-atlas-0.8.0-linux-x86_64"
 
 
 def test_container_build_script_mentions_smoke_switch() -> None:
@@ -345,7 +350,7 @@ def test_container_build_script_mentions_smoke_switch() -> None:
 def test_version_is_consistent_between_module_and_pyproject() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in pyproject
-    assert __version__ == "0.7.0"
+    assert __version__ == "0.8.0"
 
 
 def test_packaging_ships_the_window_helper_and_containerfile() -> None:

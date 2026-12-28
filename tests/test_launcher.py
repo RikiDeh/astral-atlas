@@ -77,6 +77,9 @@ def test_render_entry_fills_all_placeholders(launcher) -> None:
     assert "Terminal=false" in entry
     assert "Categories=Game;" in entry
     assert "StartupWMClass=run_desktop.py" in entry
+    assert "Actions=overlay;" in entry
+    assert "[Desktop Action overlay]" in entry
+    assert 'Exec="/opt/venv/python" "/opt/atlas/run_desktop.py" --overlay' in entry
 
 
 def test_install_writes_entry_and_icons(launcher, tmp_path) -> None:

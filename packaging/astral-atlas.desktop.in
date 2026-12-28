@@ -12,3 +12,8 @@ Categories=Game;
 Keywords=wuwa;wuthering;waves;map;tracker;atlas;
 StartupNotify=true
 StartupWMClass=run_desktop.py
+Actions=overlay;
+
+[Desktop Action overlay]
+Name=Open Mini-map Overlay
+Exec=@EXEC@ --overlay

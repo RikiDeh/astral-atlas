@@ -42,5 +42,6 @@ User data (found markers, active chart, settings, cookies/localStorage) lives
 in %LOCALAPPDATA%\AstralAtlas and is kept across upgrades.
 
 Capture is passive screen capture + OCR only: no game memory reading, DLL
-injection, or input automation. Game assets remain third-party property; this
-bundle is for personal use (see docs/ASSETS.md in the source repository).
+injection, or input automation. Game assets remain third-party property
+(copyright Kuro Games, non-commercial fan use); the OCR model is GPL-3.0. See
+THIRD_PARTY_NOTICES.md / docs/ASSETS.md in the source repository.

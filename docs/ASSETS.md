@@ -73,9 +73,9 @@ komponen yang dipakai atau diunduh saat setup.
 
 | Komponen | Lisensi / status | Catatan |
 | :--- | :--- | :--- |
-| Gambar peta, marker, ikon Wuthering Waves | Hak cipta Kuro Games | Tidak di-commit; diunduh pengguna ke `assets/`/`web/public/`. Jangan didistribusikan ulang. |
+| Gambar peta, marker, ikon Wuthering Waves | Hak cipta Kuro Games | Tidak di-commit; diunduh saat setup/build ke `assets/`/`web/public/`. Tidak ada lisensi yang diberikan; rilis publik memuatnya untuk pemakaian fan non-komersial. |
 | Data marker & chart appsample | Sumber publik appsample (tidak resmi) | Diunduh lokal untuk penggunaan pribadi; cek ulang sebelum redistribusi. |
-| Model OCR `coord_ctc_v1.onnx` | GPL-3.0 (IMAO, kahvia-d/IMAO) | Tidak di-commit; diunduh `fetch_ctc_model.py`. Jika didistribusikan dalam bundle, ikuti syarat GPL-3.0. |
+| Model OCR `coord_ctc_v1.onnx` | GPL-3.0 (IMAO, kahvia-d/IMAO) | Tidak di-commit; diunduh `fetch_ctc_model.py`. Sumber: <https://github.com/kahvia-d/IMAO/tree/main/Assets/models/coordinate-ctc>. Bila didistribusikan dalam bundle, ikuti syarat GPL-3.0 dan sediakan sumbernya. |
 | RapidOCR (`rapidocr-onnxruntime`) | Apache-2.0 | Opsional; tidak disertakan di bundle Linux. |
 | OpenCV (`opencv-python`) | Apache-2.0 | Termasuk di bundle (dengan Qt/FFmpeg). |
 | NumPy | BSD-3-Clause (dan komponen lain) | Termasuk di bundle. |
@@ -96,10 +96,14 @@ Catatan penting:
 - **Lisensi kode repo:** MIT (lihat `LICENSE`). Model CTC (GPL-3.0) dan aset
   game (hak cipta Kuro Games, pemakaian pribadi) tidak tercakup lisensi MIT
   tersebut dan tetap mengikuti syarat masing-masing seperti tabel di atas.
-- **Bundle Linux** hanya untuk penggunaan pribadi. Jangan mendistribusikan ulang
-  gambar peta, marker, atau ikon game di dalamnya. Model CTC di bundle berasal
-  dari IMAO (GPL-3.0); jika bundle dibagikan, sertakan sumber dan lisensinya.
+- **Arsip rilis publik** (`.github/workflows/release-*.yml`) dibangun dari
+  checkout bersih: workflow mengambil model CTC, ikon, tile, dan marker dari
+  sumber publik saat build lalu mengemasnya. Repo tidak pernah menyimpan aset
+  tersebut. Setiap arsip menyertakan `LICENSE`, `ASSETS.md`, dan
+  `THIRD_PARTY_NOTICES.md`; syarat GPL-3.0 untuk model CTC dan status aset Kuro
+  Games dijelaskan di sana. Pembangun/pendistribusi ulang wajib memeriksa dan
+  mematuhi ketentuan pihak ketiga masing-masing.
 - Proyek ini tidak berafiliasi dengan Kuro Games. Semua aset game adalah hak
-  cipta pemiliknya.
+  cipta pemiliknya; bila pemilik hak keberatan, rilis/aset terkait akan ditarik.
 - Sebelum menambah sumber data komunitas baru, catat sumber dan lisensinya di
   tabel ini.

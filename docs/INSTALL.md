@@ -46,9 +46,9 @@ bila ada yang kurang.
 ## 2. Unduh, verifikasi, ekstrak
 
 ```bash
-sha256sum -c astral-atlas-0.7.0-linux-x86_64.tar.gz.sha256
-tar -xzf astral-atlas-0.7.0-linux-x86_64.tar.gz
-cd astral-atlas-0.7.0-linux-x86_64
+sha256sum -c astral-atlas-0.8.0-linux-x86_64.tar.gz.sha256
+tar -xzf astral-atlas-0.8.0-linux-x86_64.tar.gz
+cd astral-atlas-0.8.0-linux-x86_64
 ```
 
 Isi arsip:
@@ -58,7 +58,11 @@ AstralAtlas/            bundle onedir (executable + _internal/)
 icons/                  ikon hicolor 16–512 px + SVG
 install.sh              installer/uninstaller untuk user biasa
 README.txt              ringkasan cepat
+LICENSE                 lisensi MIT untuk kode Astral Atlas
+ASSETS.md               sumber & lisensi aset/komponen pihak ketiga
+THIRD_PARTY_NOTICES.md  pemberitahuan lisensi pihak ketiga
 VERSION                 versi rilis
+MIN_GLIBC               glibc minimum yang benar-benar dipakai (bila terdeteksi)
 ```
 
 ## 3. Pasang
@@ -99,7 +103,12 @@ terminal. Launcher menu tetap bekerja tanpa itu.
 astral-atlas --doctor      # sesi, capture, jendela, browser cadangan, aset
 astral-atlas --version
 astral-atlas               # buka jendela native
+astral-atlas --overlay     # buka jendela + mini-map overlay
 ```
+
+Di menu aplikasi juga tersedia aksi **Open Mini-map Overlay** (klik kanan ikon
+Astral Atlas) yang menjalankan `--overlay`. Tombol **Show overlay** di panel
+*Capture process* dan hotkey `Alt + M` tetap bisa dipakai kapan saja.
 
 Kemudian buka game, tekan **Start tracker** di panel *Capture process*, dan
 pindahkan karakter — peta tidak akan berpindah sampai Anda menekan
@@ -191,8 +200,8 @@ Repo ini menyertakan workflow GitHub Actions di `.github/workflows/`:
 Langkah rilis manual (tanpa CI):
 
 ```bash
-git tag -a v0.7.0 -m "Astral Atlas 0.7.0"
-git push origin master v0.7.0
+git tag -a v0.8.0 -m "Astral Atlas 0.8.0"
+git push origin master v0.8.0
 ```
 
 Lisensi kode: MIT (`LICENSE`). Model CTC GPL-3.0 dan aset game Kuro Games
@@ -200,9 +209,12 @@ tetap terikat lisensinya masing-masing (lihat [`docs/ASSETS.md`](ASSETS.md)).
 
 ## 9. Catatan rilis & lisensi
 
-- Bundle Linux berisi aset marker/tile pihak ketiga (Kuro Games) dan model CTC
-  (GPL-3.0, dari IMAO) — ditujukan untuk penggunaan pribadi. Rincian sumber dan
-  lisensi ada di [`docs/ASSETS.md`](ASSETS.md). RapidOCR tidak disertakan.
+- Kode Astral Atlas berlisensi MIT (`LICENSE`). Bundle Linux berisi aset
+  marker/tile pihak ketiga (hak cipta Kuro Games; tanpa lisensi dari proyek ini)
+  dan model CTC (GPL-3.0, dari IMAO) yang diambil dari sumber publik saat build.
+  Rincian sumber, syarat, dan atribusi ada di [`ASSETS.md`](ASSETS.md) dan
+  [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). RapidOCR tidak
+  disertakan. Proyek ini tidak berafiliasi dengan Kuro Games.
 - Bundle rilis dibangun di Debian 12 (glibc 2.36, CPython 3.11) sehingga
   portabel ke distro dengan glibc ≥ 2.36. `MIN_GLIBC` di arsip mencatat glibc
   minimum yang benar-benar dipakai; bila build memakai `--host-fallback`,

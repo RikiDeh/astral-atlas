@@ -25,12 +25,16 @@ SOFTWARE.
 Third-party components shipped in the Linux release archive keep their own
 licenses and are NOT covered by the MIT license above:
 
-* OCR model `coord_ctc_v1.onnx` (IMAO, kahvia-d/IMAO) — GPL-3.0. See
-  docs/ASSETS.md; the release archive includes it, so redistribution must
-  follow GPL-3.0 for that model.
-* Wuthering Waves map images, markers and icons — copyright Kuro Games, for
-  personal use only; not licensed for redistribution.
+* OCR model `coord_ctc_v1.onnx` (IMAO, kahvia-d/IMAO) — GPL-3.0. Upstream
+  source: https://github.com/kahvia-d/IMAO/tree/main/Assets/models/coordinate-ctc
+  Release archives include the unmodified model; redistribution must comply
+  with GPL-3.0 for the model and provide its corresponding source.
+* Wuthering Waves map images, markers and icons — copyright Kuro Games. No
+  license is granted here; they remain the property of Kuro Games and are
+  included in builds for non-commercial, personal fan use. This project is not
+  affiliated with or endorsed by Kuro Games.
 * Python dependencies bundled by PyInstaller (OpenCV, ONNX Runtime, NumPy,
   websockets, pywebview, mss, Pillow, etc.) — their respective licenses.
 
-The MIT license applies to the original source code in this repository.
+The MIT license applies to the original source code in this repository. See
+`THIRD_PARTY_NOTICES.md` and `docs/ASSETS.md` for details.

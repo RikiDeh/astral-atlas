@@ -307,8 +307,8 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
   `docs/ASSETS.md`). Unit test `bettercam`/`mss` Windows ada. (Packaging
   `.exe` Windows menyusul di Phase 9.) Live Windows dan uji dua monitor fisik
   belum dilakukan.
-- **Phase 8 (Distribusi Linux):** selesai — versi `0.7.0`. Arsip rilis
-  portabel `astral-atlas-0.7.0-linux-x86_64.tar.gz` (~199 MB, build Debian 12,
+- **Phase 8 (Distribusi Linux):** selesai — versi `0.8.0`. Arsip rilis
+  portabel `astral-atlas-0.8.0-linux-x86_64.tar.gz` (~199 MB, build Debian 12,
   glibc ≥ 2.36) + `.sha256`, installer `packaging/install.sh` (pasang/upgrade/
   uninstall/purge, tanpa root, data pengguna dipertahankan), `--doctor`,
   `--browser`, helper WebKitGTK system Python (termasuk overlay HUD),
@@ -336,7 +336,7 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
 - Aset diperoleh secara lokal oleh pengguna (stitching sendiri atau asset pack terpisah yang diunduh saat setup).
 - Data marker memakai sumber komunitas open-source (mis. `Arikatsu/WutheringWaves_Data` atau JSON publik) lewat script adapter.
 - **Action item:** cek lisensi setiap sumber data komunitas sebelum dipakai atau didokumentasikan. Marker, ikon, dan metadata di dalamnya bisa saja turunan aset game.
-- Bundle Linux bersifat untuk penggunaan pribadi dan tidak boleh mendistribusikan ulang aset game di dalamnya. Model CTC berasal dari IMAO (GPL-3.0); RapidOCR tidak disertakan di bundle. Periksa lisensi dependensi Python sebelum redistribusi. Rincian sumber dan lisensi tiap komponen ada di `docs/ASSETS.md`.
+- Kode berlisensi MIT. Arsip rilis publik diambil dari checkout bersih (aset runtime diunduh saat build), memuat aset game Kuro Games tanpa lisensi tambahan dari proyek dan model CTC IMAO (GPL-3.0); RapidOCR tidak disertakan. Rincian sumber, syarat, dan atribusi tiap komponen ada di `docs/ASSETS.md` dan `THIRD_PARTY_NOTICES.md`.
 - Dokumentasi repo menyertakan disclaimer: proyek ini tidak berafiliasi dengan Kuro Games.
 
 ---

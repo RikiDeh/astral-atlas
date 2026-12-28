@@ -468,7 +468,7 @@ Untuk menjalankan tanpa venv/Node di mesin target Linux. Ada dua jalur:
 ```bash
 # Butuh podman atau docker; build bundle di Debian 12 (glibc 2.36, CPython 3.11)
 python scripts/build_release.py
-# -> dist/astral-atlas-0.7.0-linux-x86_64.tar.gz (+ .sha256), ~199 MB
+# -> dist/astral-atlas-0.8.0-linux-x86_64.tar.gz (+ .sha256), ~199 MB
 
 # Pakai bundle lokal yang sudah ada (mis. setelah build_bundle.py)
 python scripts/build_release.py --no-build-bundle
@@ -495,7 +495,7 @@ Seluruh folder `dist/AstralAtlas/` harus dipindah/di-copy bersama (executable
 tunggal `packaging/astral_atlas.py` menjalankan aplikasi desktop, atau tracker
 saat dipanggil dengan `--run-tracker` (dipakai `TrackerControl` di mode frozen).
 
-**Isi dan ukuran terukur (build Debian 12, 0.7.0):**
+**Isi dan ukuran terukur (build Debian 12, 0.8.0):**
 
 | Bagian | Ukuran |
 | :--- | :--- |
@@ -516,8 +516,8 @@ CTC yang dibundel.
 **Installer rilis (`packaging/install.sh`):**
 
 ```bash
-tar -xzf dist/astral-atlas-0.7.0-linux-x86_64.tar.gz
-cd astral-atlas-0.7.0-linux-x86_64
+tar -xzf dist/astral-atlas-0.8.0-linux-x86_64.tar.gz
+cd astral-atlas-0.8.0-linux-x86_64
 ./install.sh                 # ~/.local/opt/astral-atlas + ~/.local/bin + .desktop + ikon
 ./install.sh --dry-run       # rencana tanpa menulis
 ./install.sh --help          # semua opsi

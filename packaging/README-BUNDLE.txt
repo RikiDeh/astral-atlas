@@ -52,5 +52,5 @@ installed copy with ~/.local/opt/astral-atlas/install.sh --uninstall (add
 --purge to remove user data too).
 
 Capture is passive screen capture + OCR only. Game assets remain third-party
-property; this bundle is for personal use (see docs/ASSETS.md in the source
-repository).
+property (copyright Kuro Games, non-commercial fan use); the OCR model is
+GPL-3.0. See THIRD_PARTY_NOTICES.md / docs/ASSETS.md in the source repository.

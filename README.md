@@ -11,8 +11,11 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
 - [Portabilitas Lintas Platform (desain, matriks & celah)](docs/PORTABILITY.md)
 - [Setup, Kalibrasi & Troubleshooting](docs/SETUP.md)
 - [Aset, Update & Lisensi](docs/ASSETS.md)
+- [Changelog](CHANGELOG.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Status
+- **Rilis 0.8.0 (publik):** marker *found* sinkron dua arah antara peta utama dan overlay mini-map (`collected.json` + SSE, bertahan setelah restart), overlay menutup bersama jendela utama, overlay mengikuti pemain lintas chart dengan ikon asli yang mengecil saat zoom out, aksi menu **Open Mini-map Overlay**, dan simulator tracker offline. Rincian: [`CHANGELOG.md`](CHANGELOG.md).
 - **Phase 0–4:** selesai — capture pasif, kalibrasi, CV engine, WebSocket bridge, dan web UI Leaflet.
 - **Phase 5 (mode OCR koordinat):** selesai — HUD `X,Y,Z` dibaca model CTC 1 MB, dipetakan ke 15 chart appsample dengan affine terkalibrasi; 15.547 marker + ikon appsample.
 - **Phase 6 (aplikasi desktop):** berjalan — `scripts/run_desktop.py` membungkus UI di jendela native (pywebview, tanpa browser), kontrol tracker lewat API loopback yang sama dengan dev server, tile WebP (438 MB → 98 MB), dan backend capture `auto` (default platform; portal opt-in) sehingga Windows/X11 ikut jalan. `localStorage` bertahan antar-launch (port UI stabil + storage persisten).
@@ -27,7 +30,7 @@ Dirancang agar aman dari anti-cheat (tanpa memory reading, tanpa DLL injection, 
   - **Alur update aset + lisensi:** `scripts/update_appsample_assets.py` menyegarkan metadata appsample dari sumber publik dan bisa menjalankan seluruh pipeline; rincian sumber/lisensi ada di `docs/ASSETS.md`.
   - **Distribusi Linux (siap dipakai orang lain):** `scripts/build_release.py`
     membangun bundle portabel di Debian 12 (glibc 2.36, CPython 3.11) lalu
-    mengemasnya menjadi `astral-atlas-0.7.0-linux-x86_64.tar.gz` (+ `.sha256`,
+    mengemasnya menjadi `astral-atlas-0.8.0-linux-x86_64.tar.gz` (+ `.sha256`,
     ~199 MB) berisi `AstralAtlas/`, `install.sh`, ikon, README, `VERSION`, dan
     `MIN_GLIBC`. Bila build jatuh ke `--host-fallback`, `MIN_GLIBC` dan README
     melaporkan glibc host yang sebenarnya lewat `_internal/build-info.json`
@@ -80,12 +83,13 @@ tracker; tidak perlu terminal kedua.
 ### Linux untuk pengguna (arsip rilis, tanpa repo/venv)
 
 ```bash
-sha256sum -c astral-atlas-0.7.0-linux-x86_64.tar.gz.sha256
-tar -xzf astral-atlas-0.7.0-linux-x86_64.tar.gz
-cd astral-atlas-0.7.0-linux-x86_64
+sha256sum -c astral-atlas-0.8.0-linux-x86_64.tar.gz.sha256
+tar -xzf astral-atlas-0.8.0-linux-x86_64.tar.gz
+cd astral-atlas-0.8.0-linux-x86_64
 ./install.sh                     # ke ~/.local/opt/astral-atlas + menu aplikasi
 astral-atlas --doctor            # cek dependensi sistem & aset
 astral-atlas                     # buka jendela native
+astral-atlas --overlay           # langsung dengan mini-map (atau aksi menu "Open Mini-map Overlay")
 ```
 
 Panduan lengkap (paket per distro, fallback browser, uninstall, troubleshooting):
@@ -294,5 +298,5 @@ cd web && npm run build          # TypeScript + Vite production build
 - Gambar peta, tile hasil generate, marker, ikon, `regions.json`, `config.json`, `web/dist`, `build/`, dan `dist/` **tidak di-commit** (lihat `.gitignore`). Pengguna menyediakan aset secara lokal.
 - Tracker hanya membaca piksel layar lewat API OS; tidak membuka proses game, tidak membaca memori, dan tidak mengirim input.
 - Setelah patch game: `python scripts/update_appsample_assets.py --run` lalu `cd web && npm run build`. Sumber data, langkah manual, dan lisensi lengkap ada di `docs/ASSETS.md`.
-- Bundle Linux hanya untuk penggunaan pribadi: jangan mendistribusikan ulang gambar peta, marker, atau ikon game di dalamnya. Model CTC dari IMAO berlisensi GPL-3.0; RapidOCR tidak disertakan dalam bundle. Periksa lisensi dependensi Python sebelum redistribusi.
+- Kode berlisensi MIT (`LICENSE`). Arsip rilis publik dibangun dari checkout bersih dengan mengambil aset runtime dari sumber publik saat build; aset game tetap milik Kuro Games dan model CTC tetap GPL-3.0. Tidak ada lisensi atas aset game yang diberikan proyek ini; lihat [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) dan [`docs/ASSETS.md`](docs/ASSETS.md) sebelum mendistribusikan ulang.
 - Proyek ini tidak berafiliasi dengan Kuro Games. Semua aset game adalah hak cipta pemiliknya.
