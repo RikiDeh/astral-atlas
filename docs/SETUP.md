@@ -701,6 +701,9 @@ Catatan:
 - Launcher `.desktop` membuka aplikasi utama saja; overlay tetap dinyalakan
   lewat tombol **Show overlay** atau jalankan
   `python scripts/run_desktop.py --overlay`.
+- Menutup jendela utama ikut menutup overlay dan menghentikan desktop shell
+  (di mode pywebview lewat event `closed` jendela utama; di helper WebKitGTK
+  karena loop GTK ikut berhenti).
 - **Click-through** memakai `Gdk.Window.set_pass_through` di Linux/GTK dan
   gaya jendela `WS_EX_LAYERED | WS_EX_TRANSPARENT` di Windows, sehingga klik
   dan ketikan diteruskan ke game. Matikan lagi lewat panel atau
