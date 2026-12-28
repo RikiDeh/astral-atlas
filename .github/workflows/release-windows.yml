@@ -81,17 +81,28 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = Get-ChildItem dist -Filter 'astral-atlas-*-windows-x86_64.zip' | Select-Object -First 1
-          if (-not $archive) { throw 'Windows zip not found' }
-          $expected = ((Get-Content "$($archive.FullName).sha256") -split '\s+')[0]
-          $actual = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLower()
-          if ($actual -ne $expected.ToLower()) { throw 'SHA-256 mismatch' }
-          $tmp = Join-Path $env:RUNNER_TEMP 'astral-windows-smoke'
-          Expand-Archive -Path $archive.FullName -DestinationPath $tmp -Force
-          & "$tmp\AstralAtlas\AstralAtlas.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw 'AstralAtlas.exe --version failed' }
-          & "$tmp\AstralAtlas\AstralAtlas.exe" --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'AstralAtlas.exe --help failed' }
+          try {
+            $archive = Get-ChildItem dist -Filter 'astral-atlas-*-windows-x86_64.zip' | Select-Object -First 1
+            if (-not $archive) { throw 'Windows zip not found' }
+            $expected = ((Get-Content "$($archive.FullName).sha256") -split '\s+')[0]
+            $actual = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $expected.ToLower()) { throw 'SHA-256 mismatch' }
+            $tmp = Join-Path $env:RUNNER_TEMP 'astral-windows-smoke'
+            Expand-Archive -Path $archive.FullName -DestinationPath $tmp -Force
+            $exe = Join-Path $tmp 'AstralAtlas\AstralAtlas.exe'
+            # The bundle is a Windows GUI subsystem executable, so PowerShell's
+            # call operator does not wait for it. Start-Process -Wait gives the
+            # real exit code for each smoke invocation.
+            foreach ($arg in @('--version', '--help')) {
+              $proc = Start-Process -FilePath $exe -ArgumentList $arg -PassThru -Wait
+              if ($proc.ExitCode -ne 0) {
+                throw "AstralAtlas.exe $arg failed with exit $($proc.ExitCode)"
+              }
+            }
+          } catch {
+            Write-Host "::error::$($_.Exception.Message)"
+            throw
+          }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
