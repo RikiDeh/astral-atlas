@@ -68,7 +68,7 @@ jobs:
         run: |
           python -m pytest -q --tb=short 2>&1 | Tee-Object -FilePath pytest.log
           if ($LASTEXITCODE -ne 0) {
-            Get-Content pytest.log | Select-String -Pattern '^FAILED|^ERROR|^E ' | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$($_.Line)" }
+            Get-Content pytest.log | Select-String -Pattern '^FAILED |^ERROR ' | Select-Object -First 20 | ForEach-Object { Write-Host "::error::$($_.Line)" }
             exit 1
           }
 

@@ -12,6 +12,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="Linux desktop launcher (.desktop entry)"
+)
+
 
 @pytest.fixture(scope="module")
 def launcher():

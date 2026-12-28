@@ -78,7 +78,8 @@ def find_free_port(preferred: int = 0) -> int:
     """Return a free loopback TCP port, preferring ``preferred`` when given."""
     for candidate in (preferred, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # No SO_REUSEADDR here: on Windows it lets a probe bind a port that
+            # another socket is already listening on, so the busy check fails.
             try:
                 sock.bind(("127.0.0.1", candidate))
             except OSError:

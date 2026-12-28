@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
 from tracker import paths
+
+linux_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="LD_LIBRARY_PATH isolation is Linux/PyInstaller only"
+)
 
 
 def test_source_checkout_uses_the_repository_root() -> None:
@@ -41,6 +47,7 @@ def test_system_python_env_passes_through_in_source(monkeypatch) -> None:
     assert paths.system_python_env()["LD_LIBRARY_PATH"] == "/custom/lib"
 
 
+@linux_only
 def test_system_python_env_restores_original_library_path_in_frozen(
     monkeypatch, tmp_path
 ) -> None:
@@ -59,6 +66,7 @@ def test_system_python_env_restores_original_library_path_in_frozen(
     assert "LD_LIBRARY_PATH" not in empty_orig
 
 
+@linux_only
 def test_system_python_env_strips_bundle_dirs_without_orig(monkeypatch, tmp_path) -> None:
     internal = tmp_path / "_internal"
     monkeypatch.setattr(sys, "frozen", True, raising=False)
