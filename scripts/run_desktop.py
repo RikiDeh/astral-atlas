@@ -161,6 +161,111 @@ class EventHub:
                 continue
 
 
+def default_collected_path() -> Path:
+    """Where the found-marker set is stored by the desktop shell."""
+    return default_storage_path() / "collected.json"
+
+
+class CollectedStore:
+    """Authoritative found-marker ids shared by every UI window.
+
+    Two WebKit windows (the main map and the overlay) may not share a
+    localStorage/WebContext, so the desktop shell owns the set, persists it to
+    ``collected.json`` and stamps every change with a monotonic revision. The
+    web UI reads it once and listens for ``collected-changed`` SSE events.
+    """
+
+    MAX_IDS = 100_000
+    MAX_ID_LENGTH = 256
+
+    def __init__(
+        self, path: Path | None = None, *, persist: bool = True
+    ) -> None:
+        self.path = path or default_collected_path()
+        self.persist = persist
+        self._lock = threading.RLock()
+        self._ids: list[str] = self._load() if persist else []
+        self._revision = 0
+
+    @classmethod
+    def _clean_ids(cls, value: object) -> list[str]:
+        if isinstance(value, dict):
+            value = value.get("ids")
+        if not isinstance(value, list):
+            return []
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                continue
+            marker_id = item.strip()
+            if (
+                not marker_id
+                or len(marker_id) > cls.MAX_ID_LENGTH
+                or marker_id in seen
+            ):
+                continue
+            seen.add(marker_id)
+            cleaned.append(marker_id)
+            if len(cleaned) >= cls.MAX_IDS:
+                break
+        return cleaned
+
+    def _load(self) -> list[str]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return self._clean_ids(data)
+
+    def _save_locked(self) -> None:
+        if not self.persist:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_name(self.path.name + ".tmp")
+            temp.write_text(
+                json.dumps({"revision": self._revision, "ids": self._ids}),
+                encoding="utf-8",
+            )
+            os.replace(temp, self.path)
+        except OSError:
+            # Keep the in-memory list working even when the disk is read-only.
+            pass
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {"ids": list(self._ids), "revision": self._revision}
+
+    def toggle(self, marker_id: str) -> dict[str, Any]:
+        marker_id = marker_id.strip()
+        with self._lock:
+            if marker_id in self._ids:
+                self._ids = [item for item in self._ids if item != marker_id]
+            else:
+                self._ids.append(marker_id)
+                if len(self._ids) > self.MAX_IDS:
+                    self._ids = self._ids[-self.MAX_IDS :]
+            self._revision += 1
+            self._save_locked()
+            return {"ids": list(self._ids), "revision": self._revision}
+
+    def replace(self, value: object) -> dict[str, Any]:
+        ids = self._clean_ids(value)
+        with self._lock:
+            self._ids = ids
+            self._revision += 1
+            self._save_locked()
+            return {"ids": list(self._ids), "revision": self._revision}
+
+    def clear(self) -> dict[str, Any]:
+        with self._lock:
+            self._ids = []
+            self._revision += 1
+            self._save_locked()
+            return {"ids": list(self._ids), "revision": self._revision}
+
+
 class AppServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """Static file server for ``web/dist`` with the control API attached."""
 
@@ -176,12 +281,14 @@ class AppServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         tracker_port: int,
         overlay: OverlayController | None = None,
         hotkeys: HotkeyManager | None = None,
+        collected: CollectedStore | None = None,
     ) -> None:
         self.root = root
         self.control = control
         self.tracker_port = tracker_port
         self.overlay = overlay
         self.hotkeys = hotkeys
+        self.collected = collected or CollectedStore(persist=False)
         self.events = EventHub()
         super().__init__(address, AppHandler)
 
@@ -229,11 +336,14 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             not route.startswith("/api/tracker")
             and not route.startswith("/api/overlay")
             and not route.startswith("/api/hotkey")
+            and not route.startswith("/api/collected")
         ):
             return False
         if not is_loopback(self.client_address[0]):
             self._json(403, {"error": "control API hanya untuk localhost"})
             return True
+        if route.startswith("/api/collected"):
+            return self._handle_collected_api(route, method)
         if route.startswith("/api/hotkey"):
             return self._handle_hotkey_api(route, method)
         if route.startswith("/api/overlay"):
@@ -316,6 +426,50 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 return True
             result = overlay.set_click_through(bool(body.get("clickThrough")))
             self._json(200 if result.get("ok") else 500, result)
+            return True
+        self._json(404, {"error": "endpoint tidak dikenal"})
+        return True
+
+    def _handle_collected_api(self, route: str, method: str) -> bool:
+        """Shared found-marker store for the main map and the mini-map."""
+        store = self.server.collected
+        tail = route[len("/api/collected") :] or "/"
+        if tail == "/" and method == "GET":
+            self._json(200, store.snapshot())
+            return True
+        if tail in ("/toggle", "/replace", "/clear") and method == "POST":
+            if not self._origin_ok():
+                self._json(403, {"error": "origin tidak diizinkan"})
+                return True
+            body = self._read_json_body()
+            source = body.get("source")
+            source_id = source if isinstance(source, str) and len(source) <= 64 else None
+            if tail == "/toggle":
+                marker_id = body.get("id")
+                if (
+                    not isinstance(marker_id, str)
+                    or not marker_id.strip()
+                    or len(marker_id.strip()) > store.MAX_ID_LENGTH
+                ):
+                    self._json(400, {"error": "id marker diperlukan"})
+                    return True
+                result = store.toggle(marker_id)
+            elif tail == "/replace":
+                if not isinstance(body.get("ids"), list):
+                    self._json(400, {"error": "ids (array) diperlukan"})
+                    return True
+                result = store.replace(body.get("ids"))
+            else:
+                result = store.clear()
+            event = {
+                "type": "collected-changed",
+                "ids": result["ids"],
+                "revision": result["revision"],
+            }
+            if source_id:
+                event["source"] = source_id
+            self.server.events.publish(event)
+            self._json(200, {"ok": True, **result})
             return True
         self._json(404, {"error": "endpoint tidak dikenal"})
         return True
@@ -431,6 +585,7 @@ def serve(
     ui_port: int = 0,
     overlay: OverlayController | None = None,
     hotkeys: HotkeyManager | None = None,
+    collected: CollectedStore | None = None,
 ) -> tuple[AppServer, threading.Thread]:
     server = AppServer(
         ("127.0.0.1", ui_port),
@@ -439,6 +594,7 @@ def serve(
         tracker_port=tracker_port,
         overlay=overlay,
         hotkeys=hotkeys,
+        collected=collected,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1502,7 +1658,12 @@ def main(argv: list[str] | None = None) -> int:
         port = args.port or find_free_port(DEFAULT_UI_PORT)
         overlay.url = ""
         server, _thread = serve(
-            args.dist, control, args.tracker_port, ui_port=port, overlay=overlay
+            args.dist,
+            control,
+            args.tracker_port,
+            ui_port=port,
+            overlay=overlay,
+            collected=CollectedStore(),
         )
         url = f"http://127.0.0.1:{server.server_address[1]}/"
         if not wait_for_server(url, timeout=5.0):

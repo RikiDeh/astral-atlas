@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 export interface DesktopEvent {
   type: string;
+  [key: string]: unknown;
 }
 
 /**
@@ -27,7 +28,7 @@ export function useDesktopEvents(onEvent: (event: DesktopEvent) => void): void {
           typeof data === "object" &&
           typeof (data as { type?: unknown }).type === "string"
         ) {
-          handlerRef.current({ type: (data as DesktopEvent).type });
+          handlerRef.current(data as DesktopEvent);
         }
       } catch {
         // Ignore malformed events; the stream stays open.

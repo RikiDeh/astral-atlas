@@ -1112,3 +1112,97 @@ def test_hotkey_settings_round_trip_and_validation(tmp_path, desktop_script) -> 
     # Corrupt settings fall back to defaults instead of crashing startup.
     path.write_text("{not json", encoding="utf-8")
     assert desktop_script.load_hotkey_keys(path) == desktop_script.DEFAULT_HOTKEY_KEYS
+
+
+def test_collected_store_persists_and_deduplicates(tmp_path, desktop_script) -> None:
+    path = tmp_path / "collected.json"
+    store = desktop_script.CollectedStore(path)
+    assert store.snapshot() == {"ids": [], "revision": 0}
+    assert store.toggle("1:1") == {"ids": ["1:1"], "revision": 1}
+    assert store.toggle("1:2") == {"ids": ["1:1", "1:2"], "revision": 2}
+    assert store.toggle("1:1") == {"ids": ["1:2"], "revision": 3}
+
+    reloaded = desktop_script.CollectedStore(path)
+    assert reloaded.snapshot() == {"ids": ["1:2"], "revision": 0}
+
+    replaced = reloaded.replace(["1:2", "1:3", "1:2", "", 7])
+    assert replaced == {"ids": ["1:2", "1:3"], "revision": 1}
+    assert json.loads(path.read_text(encoding="utf-8"))["ids"] == ["1:2", "1:3"]
+    assert reloaded.clear() == {"ids": [], "revision": 2}
+    assert desktop_script.CollectedStore(path).snapshot()["ids"] == []
+
+
+def test_collected_api_broadcasts_changes_over_sse(desktop_script, tmp_path) -> None:
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    control = TrackerControl(port=_free_port(), script=tmp_path / "missing.py")
+    store = desktop_script.CollectedStore(tmp_path / "collected.json")
+    server, _thread = desktop_script.serve(
+        tmp_path, control, 8765, ui_port=_free_port(), collected=store
+    )
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        with urllib.request.urlopen(base + "/api/collected/", timeout=3) as response:
+            assert json.loads(response.read()) == {"ids": [], "revision": 0}
+
+        stream = socket.create_connection(("127.0.0.1", port), timeout=3)
+        stream.settimeout(3)
+        stream.sendall(
+            b"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n"
+        )
+        buffered = b""
+        while b": connected" not in buffered:
+            buffered += stream.recv(4096)
+
+        request = urllib.request.Request(
+            base + "/api/collected/toggle",
+            data=json.dumps({"id": "1:185", "source": "main"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert json.loads(response.read()) == {
+                "ok": True,
+                "ids": ["1:185"],
+                "revision": 1,
+            }
+
+        while b"collected-changed" not in buffered:
+            buffered += stream.recv(4096)
+        stream.close()
+        lines = [line for line in buffered.decode().splitlines() if line.startswith("data:")]
+        assert json.loads(lines[-1][len("data:") :]) == {
+            "type": "collected-changed",
+            "ids": ["1:185"],
+            "revision": 1,
+            "source": "main",
+        }
+
+        with urllib.request.urlopen(base + "/api/collected/", timeout=3) as response:
+            assert json.loads(response.read()) == {"ids": ["1:185"], "revision": 1}
+        assert json.loads((tmp_path / "collected.json").read_text(encoding="utf-8")) == {
+            "revision": 1,
+            "ids": ["1:185"],
+        }
+
+        request = urllib.request.Request(
+            base + "/api/collected/toggle",
+            data=json.dumps({"id": ""}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=3)
+        assert caught.value.code == 400
+
+        request = urllib.request.Request(
+            base + "/api/collected/clear",
+            data=json.dumps({"source": "overlay"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert json.loads(response.read())["ids"] == []
+    finally:
+        control.shutdown()
+        server.shutdown()
