@@ -54,11 +54,16 @@ jobs:
           pip install -e ".[dev,desktop,bundle]"
 
       - name: Fetch runtime assets (OCR model, chart manifests, UI tiles)
+        shell: bash
         run: |
-          python scripts/fetch_ctc_model.py
-          python scripts/import_kuro_assets.py --region all --workers 8
-          python scripts/update_appsample_assets.py --run
-          cd web && npm ci && npm run build
+          set -euo pipefail
+          log="$RUNNER_TEMP/fetch-assets.log"
+          : > "$log"
+          trap 'grep -E "Error|error|Exception|Traceback|failed|FAILED|ERROR" "$log" | tail -25 | while IFS= read -r line; do echo "::error::$line"; done' ERR
+          python scripts/fetch_ctc_model.py 2>&1 | tee -a "$log"
+          python scripts/import_kuro_assets.py --region all --workers 8 2>&1 | tee -a "$log"
+          python scripts/update_appsample_assets.py --run 2>&1 | tee -a "$log"
+          (cd web && npm ci && npm run build) 2>&1 | tee -a "$log"
 
       - name: Build release archive
         run: |
