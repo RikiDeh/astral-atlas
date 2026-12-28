@@ -269,6 +269,8 @@ def test_grim_select_output_retargets_monitor() -> None:
     backend._output = "eDP-1"
     backend._origin = (0, 0)
     backend._screen_size = Size(1920, 1080)
+    # The test must not depend on a live Wayland session or the grim binary.
+    backend._started = True
 
     # Moving to the other monitor reports a change and updates origin/size.
     assert backend.select_output("HDMI-A-1") is True

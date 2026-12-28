@@ -62,6 +62,8 @@ def test_grim_grab_uses_clean_env(monkeypatch, tmp_path) -> None:
     backend = GrimBackend()
     backend._output = "eDP-1"
     backend._origin = (0, 0)
+    # Hermetic: _ensure_started() must not require a Wayland session or grim.
+    backend._started = True
     calls = _recording_run(
         monkeypatch,
         grim_backend,
