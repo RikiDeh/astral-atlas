@@ -64,7 +64,13 @@ jobs:
         run: ruff check .
 
       - name: Pytest
-        run: pytest -q
+        shell: pwsh
+        run: |
+          python -m pytest -q --tb=short 2>&1 | Tee-Object -FilePath pytest.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content pytest.log | Select-String -Pattern '^FAILED|^ERROR|^E ' | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$($_.Line)" }
+            exit 1
+          }
 
   shell-and-desktop:
     name: Installer, desktop entry & shell checks
