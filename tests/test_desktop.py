@@ -1206,3 +1206,36 @@ def test_collected_api_broadcasts_changes_over_sse(desktop_script, tmp_path) -> 
     finally:
         control.shutdown()
         server.shutdown()
+
+
+def test_bind_overlay_to_main_window_closes_the_overlay(desktop_script) -> None:
+    class FakeEvent:
+        def __init__(self) -> None:
+            self.handlers = []
+
+        def __iadd__(self, handler):
+            self.handlers.append(handler)
+            return self
+
+        def fire(self) -> None:
+            for handler in self.handlers:
+                handler()
+
+    class FakeWindow:
+        def __init__(self) -> None:
+            self.events = type("Events", (), {})()
+            self.events.closed = FakeEvent()
+
+    stopped: list[bool] = []
+
+    class FakeOverlay:
+        def stop(self):
+            stopped.append(True)
+            return {"ok": True}
+
+    window = FakeWindow()
+    assert desktop_script.bind_overlay_to_main_window(window, FakeOverlay()) is True
+    window.events.closed.fire()
+    assert stopped == [True]
+    # A window without events is harmless.
+    assert desktop_script.bind_overlay_to_main_window(object(), FakeOverlay()) is False

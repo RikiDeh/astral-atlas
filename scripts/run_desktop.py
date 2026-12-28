@@ -1167,6 +1167,28 @@ class _ScreenRect:
         self.height = height
 
 
+def bind_overlay_to_main_window(main_window: Any, overlay: OverlayController) -> bool:
+    """Close the overlay together with the main map window.
+
+    In pywebview's GTK backend each window is just a ``Gtk.Window`` inside one
+    ``Gtk.Application``: closing the main window only destroys that window, so
+    without this hook the always-on-top overlay stayed open like a separate app
+    (and the process kept running). The WebKitGTK helper quits its whole
+    ``Gtk.main`` loop on the main window, so only the pywebview path needs it.
+    """
+    events = getattr(main_window, "events", None)
+    closed = getattr(events, "closed", None)
+    if closed is None:
+        return False
+
+    def close_overlay(*_args: object) -> None:
+        with contextlib.suppress(Exception):
+            overlay.stop()
+
+    closed += close_overlay
+    return True
+
+
 def overlay_url(url: str) -> str:
     """Append ``overlay=1`` to the app URL so the UI renders the compact HUD."""
     separator = "&" if "?" in url else "?"
@@ -1760,7 +1782,7 @@ def main(argv: list[str] | None = None) -> int:
                     server.shutdown()
             return 1
 
-        webview.create_window(
+        main_window = webview.create_window(
             APP_TITLE,
             url,
             width=1440,
@@ -1768,6 +1790,7 @@ def main(argv: list[str] | None = None) -> int:
             min_size=(980, 640),
             background_color="#041013",
         )
+        bind_overlay_to_main_window(main_window, overlay)
         overlay.attach(webview.create_window, lambda: webview.screens)
         if args.overlay:
             def open_overlay() -> None:
