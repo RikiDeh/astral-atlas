@@ -320,11 +320,14 @@ def test_x11_grab_plan_and_windows_register_plan_skip_unsupported_keys() -> None
 
 def test_windows_fallback_backend_is_inert_off_windows() -> None:
     backend = hotkeys.RegisterHotKeyBackend()
-    assert backend.start(dict(hotkeys.DEFAULT_KEYS), lambda action: None) == []
-    backend.stop()
-    # The Windows chain prefers passive Raw Input and falls back to RegisterHotKey.
+    # Force the non-Windows branch even when the suite runs on Windows, where
+    # RegisterHotKey would really reserve the keys.
     original = hotkeys.sys.platform
     try:
+        hotkeys.sys.platform = "linux"
+        assert backend.start(dict(hotkeys.DEFAULT_KEYS), lambda action: None) == []
+        backend.stop()
+        # The Windows chain prefers passive Raw Input and falls back to RegisterHotKey.
         hotkeys.sys.platform = "win32"
         chain = hotkeys.default_backends(17500)
     finally:

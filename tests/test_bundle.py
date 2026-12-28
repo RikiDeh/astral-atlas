@@ -56,7 +56,9 @@ def test_verify_layout_reports_missing_and_forbidden_assets(tmp_path) -> None:
     problems = build_bundle.verify_layout(bundle)
     assert any("index.html" in problem for problem in problems)
     for relative in build_bundle.FORBIDDEN_LAYOUT:
-        assert any(relative in problem for problem in problems)
+        # Paths in the report use the native separator; compare normalized.
+        expected = str(Path(relative))
+        assert any(expected in problem for problem in problems)
 
 
 def test_required_layout_never_lists_game_asset_caches() -> None:
