@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -94,13 +95,30 @@ CATEGORY_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 
-def fetch_bytes(url: str, timeout: int = 30) -> bytes:
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "wuwa-live-map-importer/1.0"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+_RETRYABLE_HTTP = (429, 500, 502, 503, 504)
+
+
+def fetch_bytes(url: str, timeout: int = 30, attempts: int = 3) -> bytes:
+    """Download ``url``, retrying transient proxy/CDN errors with backoff."""
+    last_error: Exception | None = None
+    for attempt in range(max(1, attempts)):
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "wuwa-live-map-importer/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in _RETRYABLE_HTTP:
+                raise
+            last_error = exc
+        except OSError as exc:
+            last_error = exc
+        if attempt + 1 < attempts:
+            time.sleep(0.5 * (attempt + 1))
+    assert last_error is not None
+    raise last_error
 
 
 def fetch_cached_json(url: str, cache_path: Path, refresh: bool = False) -> Any:

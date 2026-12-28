@@ -36,6 +36,8 @@ import json
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -75,10 +77,26 @@ class UpdateError(RuntimeError):
     """Raised when a remote source cannot be fetched or parsed."""
 
 
-def fetch_text(url: str, timeout: float = 40.0) -> str:
-    request = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="replace")
+_RETRYABLE_HTTP = (429, 500, 502, 503, 504)
+
+
+def fetch_text(url: str, timeout: float = 40.0, attempts: int = 3) -> str:
+    last_error: Exception | None = None
+    for attempt in range(max(1, attempts)):
+        request = urllib.request.Request(url, headers=HEADERS)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in _RETRYABLE_HTTP:
+                raise
+            last_error = exc
+        except OSError as exc:
+            last_error = exc
+        if attempt + 1 < attempts:
+            time.sleep(0.5 * (attempt + 1))
+    assert last_error is not None
+    raise last_error
 
 
 def fetch_json(url: str, timeout: float = 40.0) -> Any:

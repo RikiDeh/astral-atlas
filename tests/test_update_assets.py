@@ -168,3 +168,34 @@ def test_appsample_catalog_and_tile_slugs_stay_in_sync() -> None:
     assert set(fetch_appsample_tiles.SLUGS.values()) == {
         slug for slug, _mid, _kind in build_web_regions.CATALOG
     }
+
+
+def test_fetch_text_retries_transient_http_errors(monkeypatch) -> None:
+    import io
+    import urllib.error
+
+    calls = {"count": 0}
+
+    def fake_urlopen(request, timeout=40.0):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise urllib.error.HTTPError(request.full_url, 503, "busy", {}, None)
+        return io.BytesIO(b"ok")
+
+    monkeypatch.setattr(up.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(up.time, "sleep", lambda _seconds: None)
+    assert up.fetch_text("https://example.invalid/x") == "ok"
+    assert calls["count"] == 2
+
+
+def test_fetch_tile_does_not_cache_transient_failure(monkeypatch, tmp_path) -> None:
+    from scripts import fetch_appsample_tiles as tiles
+
+    def fake_urlopen(request, timeout=25):
+        raise OSError("temporary CDN failure")
+
+    monkeypatch.setattr(tiles.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(tiles.time, "sleep", lambda _seconds: None)
+    dest = tmp_path / "x.jpg"
+    assert tiles.fetch_tile("https://example.invalid/x.jpg", dest) is None
+    assert not dest.exists()

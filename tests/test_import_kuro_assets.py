@@ -145,3 +145,21 @@ def test_importer_main_downloads_icons_before_building_type_info(
     assert cache.is_dir()
     assert maps.is_dir()
     assert icons == tmp_path / "assets" / "marker_icons"
+
+
+def test_fetch_bytes_retries_transient_http_errors(monkeypatch) -> None:
+    import io
+    import urllib.error
+
+    calls = {"count": 0}
+
+    def fake_urlopen(request, timeout=30):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise urllib.error.HTTPError(request.full_url, 503, "busy", {}, None)
+        return io.BytesIO(b"payload")
+
+    monkeypatch.setattr(importer.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(importer.time, "sleep", lambda _seconds: None)
+    assert importer.fetch_bytes("https://example.invalid/a") == b"payload"
+    assert calls["count"] == 2

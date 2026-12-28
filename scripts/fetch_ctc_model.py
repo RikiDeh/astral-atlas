@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -72,12 +73,20 @@ def main(argv: list[str] | None = None) -> int:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     print(f"downloading {MODEL_URL}")
-    try:
-        with urllib.request.urlopen(MODEL_URL, timeout=60) as response:
-            tmp.write_bytes(response.read())
-    except OSError as exc:
-        tmp.unlink(missing_ok=True)
-        print(f"download failed: {exc}", file=sys.stderr)
+    last_error: OSError | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(MODEL_URL, timeout=60) as response:
+                tmp.write_bytes(response.read())
+            last_error = None
+            break
+        except OSError as exc:
+            last_error = exc
+            tmp.unlink(missing_ok=True)
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+    if last_error is not None:
+        print(f"download failed: {last_error}", file=sys.stderr)
         return 1
 
     actual = sha256_of(tmp)

@@ -19,6 +19,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -72,17 +73,20 @@ def local_origin(x0: int, y1: int) -> tuple[float, float]:
     return x0 * 256.0, -(y1 + 1) * 256.0
 
 
-def fetch_tile(url: str, dest: Path) -> bytes | None:
+def fetch_tile(url: str, dest: Path, attempts: int = 3) -> bytes | None:
     if dest.exists():
         return dest.read_bytes()
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        data = urllib.request.urlopen(req, timeout=25).read()
-        dest.write_bytes(data)
-        return data
-    except Exception:
-        dest.write_bytes(b"")
-        return None
+    for attempt in range(max(1, attempts)):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            data = urllib.request.urlopen(req, timeout=25).read()
+            dest.write_bytes(data)
+            return data
+        except Exception:  # noqa: BLE001 - transient CDN errors are retried
+            if attempt + 1 < attempts:
+                time.sleep(0.5 * (attempt + 1))
+    # Do not cache the failure: a later run should retry the tile.
+    return None
 
 
 def classify(data: bytes | None) -> str:

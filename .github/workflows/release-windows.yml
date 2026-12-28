@@ -62,10 +62,15 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/fetch-assets.log"
           : > "$log"
-          trap 'grep -E "Error|error|Exception|Traceback|failed|FAILED|ERROR" "$log" | tail -25 | while IFS= read -r line; do echo "::error::$line"; done' ERR
+          step="start"
+          trap 'echo "::error::[$step] failed"; tail -n 20 "$log" | while IFS= read -r line; do echo "::error::[$step] $line"; done' ERR
+          step="fetch_ctc_model"
           python scripts/fetch_ctc_model.py 2>&1 | tee -a "$log"
+          step="import_kuro_assets"
           python scripts/import_kuro_assets.py --region all --workers 8 2>&1 | tee -a "$log"
+          step="update_appsample_assets"
           python scripts/update_appsample_assets.py --run 2>&1 | tee -a "$log"
+          step="web_build"
           (cd web && npm ci && npm run build) 2>&1 | tee -a "$log"
 
       - name: Build Windows bundle and zip
