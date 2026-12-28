@@ -158,3 +158,13 @@ def test_pipeline_lists_the_expected_scripts() -> None:
         "scripts/align_appsample_regions.py",
         "scripts/build_web_regions.py",
     ]
+
+
+def test_appsample_catalog_and_tile_slugs_stay_in_sync() -> None:
+    from scripts import build_web_regions, fetch_appsample_tiles
+
+    catalog_mids = {mid for _slug, mid, _kind in build_web_regions.CATALOG}
+    assert set(fetch_appsample_tiles.SLUGS) == catalog_mids
+    assert set(fetch_appsample_tiles.SLUGS.values()) == {
+        slug for slug, _mid, _kind in build_web_regions.CATALOG
+    }

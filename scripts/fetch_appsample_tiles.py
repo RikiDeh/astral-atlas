@@ -123,9 +123,14 @@ def main() -> None:
     report: dict[str, object] = {}
     for mid_key in sorted(per_map, key=int):
         mid = int(mid_key)
+        slug = SLUGS.get(mid)
+        if slug is None:
+            # Upstream adds new maps before this project ships chart support.
+            # Skip them instead of failing the whole CI asset refresh.
+            print(f"mid {mid:2} unsupported; skipping (no chart catalog entry)", flush=True)
+            continue
         cfg = maps[str(mid)]
         z = int(cfg["maxZoom"])
-        slug = SLUGS[mid]
         bounds = (cfg.get("tileBounds") or {}).get(str(z))
         if bounds:
             tb = (bounds["minX"], bounds["maxX"], bounds["minY"], bounds["maxY"])
