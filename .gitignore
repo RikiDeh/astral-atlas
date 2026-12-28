@@ -22,3 +22,11 @@ web/public/markers/
 web/public/icons/
 web/public/regions.json
 *.log
+
+# Credentials / local secrets — never commit these
+.env
+.env.*
+*.pem
+*.key
+*.p12
+portal.json
