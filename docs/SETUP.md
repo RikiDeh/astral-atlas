@@ -817,14 +817,20 @@ python scripts/build_web_regions.py --all
 
 `x`/`y` memakai piksel chart asli (origin kiri-atas). Kategori menjadi chip
 filter otomatis; ikon diambil dari `/icons/<nama>.png` (aset Kuro, git-ignored)
-dengan fallback sprite kategori. Status "found" disimpan di `localStorage`
-browser, bukan di server. Jendela utama dan overlay mini-map berbagi storage
-WebKit yang sama dan sama-sama mendengarkan event `storage`, jadi menandai
-*Mark as found* di peta utama langsung mengubah ikon di mini-map, dan klik
-marker di mini-map juga mengubah status di peta utama. Marker found tampil
-redup dengan badge centang mint, dan bisa dibatalkan dengan klik lagi. Panel
-marker mendukung pencarian, filter kategori, filter "Hide found", tombol
-"Show on map", "Mark as found", dan "Clear found marks".
+dengan fallback sprite kategori. Status "found" tidak dikirim ke tracker. Di
+aplikasi desktop, desktop shell (`scripts/run_desktop.py`) menjadi sumber
+kebenaran: daftar ID disimpan di `~/.local/share/astral-atlas/collected.json`
+dan setiap perubahan disiarkan lewat SSE `GET /api/events` sebagai event
+`collected-changed` (`{type, ids, revision, source}`). Kedua jendela WebView
+(peta utama dan overlay mini-map) membaca `GET /api/collected/` saat start dan
+memakai event tersebut, jadi menandai *Mark as found* di peta utama langsung
+mengubah ikon di mini-map, klik marker di mini-map mengubah peta utama, dan
+progres tetap tersimpan saat aplikasi ditutup/dibuka kembali. Di browser biasa
+tanpa desktop shell, hook memakai `localStorage` (`wuwa.collected.v1`) + event
+`storage`. Marker found tampil redup dengan badge centang mint, dan bisa
+dibatalkan dengan klik lagi. Panel marker mendukung pencarian, filter kategori,
+filter "Hide found", tombol "Show on map", "Mark as found", dan "Clear found
+marks".
 
 ### Perilaku UI
 

@@ -129,9 +129,9 @@ Jika Anda ingin memilih interpreter lain untuk helper, set
 
 ## 5. Data pengguna & upgrade
 
-- Data pengguna (tanda *found*, peta aktif, cookie/localStorage) ada di
-  `~/.local/share/astral-atlas/` dan **dipertahankan** saat upgrade maupun
-  uninstall biasa.
+- Data pengguna (tanda *found* di `collected.json`, pengaturan overlay/hotkey,
+  peta aktif, cookie/localStorage) ada di `~/.local/share/astral-atlas/` dan
+  **dipertahankan** saat upgrade maupun uninstall biasa.
 - Upgrade: ekstrak arsip versi baru lalu jalankan `./install.sh` lagi.
 - Uninstall: `~/.local/opt/astral-atlas/install.sh --uninstall`
   (tambahkan `--purge` untuk menghapus data pengguna juga).

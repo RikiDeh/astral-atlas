@@ -142,7 +142,7 @@ yang diketahui ada di [`docs/PORTABILITY.md`](PORTABILITY.md).
 - **FR-9:** Merender *custom map tiles* menggunakan **Leaflet (`L.CRS.Simple`)**.
 - **FR-10:** Menampilkan pin posisi karakter live dengan interpolasi halus dan indikator status (`LOCKED`, `SEARCHING`, `PAUSED`, `LOST_LOCK`, `DISCONNECTED`).
 - **FR-11:** Toggle **Auto-Follow** agar kamera peta mengikuti karakter.
-- **FR-12:** Layer marker dasar (Teleport/Beacon, Chest, Casket, dll.) dengan filter kategori dan status "Collected" tersimpan di `localStorage`.
+- **FR-12:** Layer marker dasar (Teleport/Beacon, Chest, Casket, dll.) dengan filter kategori dan status "Collected". Di aplikasi desktop status disimpan terpusat oleh desktop shell (`collected.json` + SSE) agar peta utama dan overlay mini-map sinkron; di browser biasa memakai `localStorage`.
 
 ### 5.4a. Mode Koordinat HUD (mode utama)
 - **FR-16:** Membaca `X,Y,Z` dari strip kiri-bawah HUD dengan model CTC 1 MB
